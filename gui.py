@@ -19,6 +19,7 @@ from ui.choices import (MODEL_CHOICES, MODEL_CHOICES_REV,
                          BURN_SPEED_HELP, BURN_COMPARE_ROWS,
                          BURN_COMPARE_CODEC_NOTE, apply_badge_map,
                          QWEN_MODEL_CHOICES, QWEN_MODEL_CHOICES_REV,
+                         COHERE_MODEL_CHOICES, COHERE_MODEL_CHOICES_REV,
                          GRANITE_MODEL_CHOICES, GRANITE_MODEL_CHOICES_REV,
                          GRANITE2B_MODEL_CHOICES,
                          GRANITE2B_MODEL_CHOICES_REV)
@@ -996,6 +997,8 @@ class MoonshineGUI(LiveTabMixin, NoteTabMixin, ImportTabMixin, SrtTabMixin, Dial
                 wmid = WHISPER_MODEL_CHOICES.get(label)
             elif kind == "Qwen3-ASR":
                 wmid = QWEN_MODEL_CHOICES.get(label)
+            elif kind == "Cohere Transcribe 2":
+                wmid = COHERE_MODEL_CHOICES.get(label)
             elif kind == "Granite":
                 wmid = GRANITE_MODEL_CHOICES.get(label)
             elif kind == "Granite 2B":
@@ -1058,6 +1061,8 @@ class MoonshineGUI(LiveTabMixin, NoteTabMixin, ImportTabMixin, SrtTabMixin, Dial
                     wmid = WHISPER_MODEL_CHOICES.get(label)
                 elif kind == "Qwen3-ASR":
                     wmid = QWEN_MODEL_CHOICES.get(label)
+                elif kind == "Cohere Transcribe 2":
+                    wmid = COHERE_MODEL_CHOICES.get(label)
                 elif kind == "Granite":
                     wmid = GRANITE_MODEL_CHOICES.get(label)
                 elif kind == "Granite 2B":

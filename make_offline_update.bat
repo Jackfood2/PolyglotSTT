@@ -3,29 +3,32 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 rem ============================================================
-rem  PolyglotSTT v1.6.2 - offline update builder
+rem  PolyglotSTT v1.7 - offline update builder
 rem
 rem  Run this on the ONLINE machine where PolyglotSTT is
 rem  installed and working. It produces, next to this folder:
 rem
-rem     PolyglotSTT-update-v1.6.2-offline\      (the package)
-rem     PolyglotSTT-update-v1.6.2-offline.zip   (same, zipped)
+rem     PolyglotSTT-update-v1.7-offline\      (the package)
+rem     PolyglotSTT-update-v1.7-offline.zip   (same, zipped)
 rem
-rem  The package carries the v1.6.2 source, a portable Python
-rem  3.11 runtime, every dependency wheel and the two Granite
-rem  models, so apply_offline_update.bat can upgrade a
-rem  1.4.16 / 1.4.17 / 1.4.18 / 1.5 install with no internet.
+rem  The package carries the v1.7 source, a portable Python
+rem  3.11 runtime, every dependency wheel and the two Cohere
+rem  Transcribe 2 models, so apply_offline_update.bat can upgrade a
+rem  v1.6.3 install with no internet. (Older 1.4.16+ installs work
+rem  too; the target's existing models_cache\ is left untouched.)
 rem
-rem  Bundled models (GGUF, llama.cpp):
-rem    Granite 5.0 470M TurboCTC  Q8_0
-rem    Granite Speech 5.0 2B     Q8_0 + mmproj
-rem    llama.cpp b9768 runtime
+rem  Bundled models (GGUF, transcribe.cpp):
+rem    Cohere Transcribe 2        Q8_0   (2.35 GB, default)
+rem    Cohere Transcribe 2 Nano   Q8_0   (528 MB, fast)
+rem
+rem  Missing Cohere weights are downloaded here automatically
+rem  (huggingface_hub in venv) before staging.
 rem
 rem  Usage:  make_offline_update.bat [--no-pause]
 rem ============================================================
 
-set "PKG_VER=1.6.2"
-set "PKG_NAME=PolyglotSTT-update-v1.6.2-offline"
+set "PKG_VER=1.7"
+set "PKG_NAME=PolyglotSTT-update-v1.7-offline"
 set "OUTDIR=%~dp0..\%PKG_NAME%"
 set "ZIP=%~dp0..\%PKG_NAME%.zip"
 set "PY=%~dp0venv\Scripts\python.exe"
@@ -217,14 +220,23 @@ echo       ERROR: could not build the portable python\ runtime.
 exit /b 1
 
 :CHECK_MODELS
-set "M_OK=1"
-call :NEED_FILE "models_cache\granite\granite-speech-5.0-470m-turboctc-Q8_0.gguf" 400000000 "Granite 470M Q8_0"
-call :NEED_FILE "models_cache\granite-2b-gguf\granite-speech-5.0-2b-Q8_0.gguf" 1400000000 "Granite 2B Q8_0"
-call :NEED_FILE "models_cache\granite-2b-gguf\mmproj-model-f16.gguf" 800000000 "Granite 2B projector"
-call :NEED_FILE "models_cache\llama.cpp\b9768\llama-server.exe" 4096 "llama.cpp b9768 launcher"
-call :NEED_FILE "models_cache\llama.cpp\b9768\llama-server-impl.dll" 1000000 "llama.cpp b9768 server"
-if defined M_OK exit /b 0
-exit /b 1
+call :ENSURE_COHERE_MODEL "cohere-transcribe-2.0-q8_0" "cohere-transcribe-2.0-Q8_0.gguf" 2000000000 "Cohere Transcribe 2 Q8_0"
+call :ENSURE_COHERE_MODEL "cohere-transcribe-2.0-nano-q8_0" "cohere-transcribe-2.0-nano-Q8_0.gguf" 500000000 "Cohere Transcribe 2 Nano Q8_0"
+call :NEED_FILE "models_cache\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf" 2000000000 "Cohere Transcribe 2 Q8_0"
+if errorlevel 1 exit /b 1
+call :NEED_FILE "models_cache\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf" 500000000 "Cohere Transcribe 2 Nano Q8_0"
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:ENSURE_COHERE_MODEL
+rem %1 model id, %2 filename, %3 min bytes, %4 label
+if not exist "%~dp0models_cache\cohere-transcribe-2" mkdir "%~dp0models_cache\cohere-transcribe-2" >nul 2>&1
+if not exist "%~dp0models_cache\cohere-transcribe-2\%~2" goto ENSURE_COHERE_FETCH
+for %%A in ("%~dp0models_cache\cohere-transcribe-2\%~2") do if %%~zA GEQ %3 exit /b 0
+:ENSURE_COHERE_FETCH
+echo       Fetching %~4 ^(huggingface.co^)...
+"%PY%" -c "import os,sys; sys.path.insert(0, os.getcwd()); import cohere_engine as c; from huggingface_hub import hf_hub_download; mid=r'%~1'; f=c.cohere_model_filename(mid); print('       fetching '+f, flush=True); hf_hub_download(repo_id=c.cohere_model_repo(mid), filename=f, local_dir=str(c.COHERE_CACHE))"
+exit /b 0
 
 :NEED_FILE
 rem %1 path, %2 min bytes, %3 label
@@ -234,9 +246,7 @@ echo       OK      %~3
 exit /b 0
 :NEED_FILE_MISS
 echo       MISSING %~3  ^(%~1^)
-echo               Run run.bat online once, pick that model, let it finish.
-set "M_OK="
-exit /b 0
+exit /b 1
 
 :STAGE
 if exist "%OUTDIR%" rmdir /s /q "%OUTDIR%" >nul 2>&1
@@ -247,13 +257,17 @@ if exist "%OUTDIR%" (
 mkdir "%OUTDIR%\payload\source" >nul 2>&1
 mkdir "%OUTDIR%\payload\wheels" >nul 2>&1
 mkdir "%OUTDIR%\payload\python" >nul 2>&1
-mkdir "%OUTDIR%\payload\models\granite" >nul 2>&1
-mkdir "%OUTDIR%\payload\models\granite-2b-gguf" >nul 2>&1
-mkdir "%OUTDIR%\payload\models\llama.cpp\b9768" >nul 2>&1
+mkdir "%OUTDIR%\payload\models\cohere-transcribe-2" >nul 2>&1
 
 echo       Source files...
-robocopy "%~dp0." "%OUTDIR%\payload\source" /E /NFL /NDL /NJH /NJS /XD "%~dp0venv" "%~dp0wheels" "%~dp0models_cache" "%~dp0python" "%~dp0logs" "%~dp0notes_audio" "%~dp0cache" "%~dp0__pycache__" "%~dp0.git" >nul 2>&1
+rem Skip build debris from earlier runs (_pkg_*.tmp, _rar.log, cached
+rem bytecode) so the payload only ever carries real source files.
+if exist "%~dp0_pkg_ver.tmp" del /f /q "%~dp0_pkg_ver.tmp" >nul 2>&1
+if exist "%~dp0_pkg_req.tmp" del /f /q "%~dp0_pkg_req.tmp" >nul 2>&1
+if exist "%~dp0_pkg_base.tmp" del /f /q "%~dp0_pkg_base.tmp" >nul 2>&1
+robocopy "%~dp0." "%OUTDIR%\payload\source" /E /NFL /NDL /NJH /NJS /XD "%~dp0venv" "%~dp0wheels" "%~dp0models_cache" "%~dp0python" "%~dp0logs" "%~dp0notes_audio" "%~dp0cache" "%~dp0__pycache__" "%~dp0.git" /XF "_rar.log" "_pkg_*.tmp" "*.pyc" "moonshine_config.json" "moonshine_config.pre-*.json" >nul 2>&1
 if errorlevel 8 goto STAGE_FAIL
+if not exist "%OUTDIR%\payload\source\cohere_engine.py" goto STAGE_FAIL
 
 echo       Wheels...
 robocopy "%~dp0wheels" "%OUTDIR%\payload\wheels" /E /NFL /NDL /NJH /NJS >nul 2>&1
@@ -263,12 +277,11 @@ echo       Portable Python...
 robocopy "%~dp0python" "%OUTDIR%\payload\python" /E /NFL /NDL /NJH /NJS >nul 2>&1
 if errorlevel 8 goto STAGE_FAIL
 
-echo       Models...
-copy /y "%~dp0models_cache\granite\granite-speech-5.0-470m-turboctc-Q8_0.gguf" "%OUTDIR%\payload\models\granite\" >nul 2>&1
-copy /y "%~dp0models_cache\granite-2b-gguf\granite-speech-5.0-2b-Q8_0.gguf" "%OUTDIR%\payload\models\granite-2b-gguf\" >nul 2>&1
-copy /y "%~dp0models_cache\granite-2b-gguf\mmproj-model-f16.gguf" "%OUTDIR%\payload\models\granite-2b-gguf\" >nul 2>&1
-robocopy "%~dp0models_cache\llama.cpp\b9768" "%OUTDIR%\payload\models\llama.cpp\b9768" /E /XF "*.log" /NFL /NDL /NJH /NJS >nul 2>&1
-if errorlevel 8 goto STAGE_FAIL
+echo       Cohere Transcribe 2 models...
+copy /y "%~dp0models_cache\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf" "%OUTDIR%\payload\models\cohere-transcribe-2\" >nul 2>&1
+copy /y "%~dp0models_cache\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf" "%OUTDIR%\payload\models\cohere-transcribe-2\" >nul 2>&1
+if not exist "%OUTDIR%\payload\models\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf" goto STAGE_FAIL
+if not exist "%OUTDIR%\payload\models\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf" goto STAGE_FAIL
 
 copy /y "%~dp0apply_offline_update.bat" "%OUTDIR%\apply_offline_update.bat" >nul 2>&1
 if not exist "%OUTDIR%\apply_offline_update.bat" goto STAGE_FAIL
@@ -303,8 +316,8 @@ goto FAIL
 
 :MODEL_ERR
 echo.
-echo ERROR: a model that must be bundled is missing ^(see above^).
-echo        Open the app online, download that model, close it, retry.
+echo ERROR: a Cohere model that must be bundled is missing ^(see above^).
+echo        Check internet access on this builder machine, then retry.
 goto FAIL
 
 :STAGE_ERR

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from ui.theme import ACCENT, ACCENT_DARK, SUCCESS, WARNING, DANGER, BG_CARD, BG_INPUT, FG_PRIMARY, FG_SECONDARY, FG_DIM, BTN_DIM, BTN_DIM_HOVER, BTN_GO_HOVER, BTN_DANGER_HOVER, BTN_TEXT
 from ui.widgets import LevelMeter, WaveformDisplay
-from ui.choices import MODEL_CHOICES, MODEL_CHOICES_REV, WHISPER_MODEL_CHOICES, WHISPER_MODEL_CHOICES_REV, CANARY_MODEL_LABEL, ENGINE_CHOICES, WHISPER_LANGS, SRT_LANG_NAMES, SRT_LANG_CODE_FROM_DISPLAY, QWEN_MODEL_CHOICES, QWEN_MODEL_CHOICES_REV, QWEN_LANG_NAMES, QWEN_SRT_IN_CODES, GRANITE_MODEL_CHOICES, GRANITE_MODEL_CHOICES_REV, GRANITE2B_MODEL_CHOICES, GRANITE2B_MODEL_CHOICES_REV, GRANITE2B_SRT_IN_CODES
+from ui.choices import MODEL_CHOICES, MODEL_CHOICES_REV, WHISPER_MODEL_CHOICES, WHISPER_MODEL_CHOICES_REV, CANARY_MODEL_LABEL, ENGINE_CHOICES, WHISPER_LANGS, SRT_LANG_NAMES, SRT_LANG_CODE_FROM_DISPLAY, QWEN_MODEL_CHOICES, QWEN_MODEL_CHOICES_REV, QWEN_LANG_NAMES, QWEN_SRT_IN_CODES, COHERE_MODEL_CHOICES, COHERE_MODEL_CHOICES_REV, COHERE_LANG_NAMES, COHERE_SRT_IN_CODES, GRANITE_MODEL_CHOICES, GRANITE_MODEL_CHOICES_REV, GRANITE2B_MODEL_CHOICES, GRANITE2B_MODEL_CHOICES_REV, GRANITE2B_SRT_IN_CODES
 try:
     from core.config import NOTES_AUDIO_DIR
 except Exception:  # pragma: no cover - keep the tab usable standalone
@@ -275,8 +275,8 @@ class NoteTabMixin:
                                      sticky="w", padx=(4, 16), pady=(0, 4))
         ctk.CTkLabel(
             info_card,
-            text="Language applies to Whisper and Qwen3-ASR (Auto = detect). "
-                 "Desktop audio records system sound.",
+            text="Language applies to Whisper, Qwen3-ASR and Cohere (Auto = "
+                 "detect). Desktop audio records system sound.",
             font=("Segoe UI", 9), text_color=FG_DIM,
             wraplength=330, justify="left"
             ).grid(row=4, column=0, columnspan=4, sticky="w",
@@ -510,6 +510,11 @@ class NoteTabMixin:
                         code = k
                         break
             if code is None:
+                for k, v in COHERE_LANG_NAMES.items():
+                    if v == label:
+                        code = k
+                        break
+            if code is None:
                 code = "auto"
             cb = getattr(self, "_note_lang_cb", None)
             if callable(cb):
@@ -523,6 +528,7 @@ class NoteTabMixin:
             key = str(code or "auto")
             name = (SRT_LANG_NAMES.get(key)
                     or QWEN_LANG_NAMES.get(key)
+                    or COHERE_LANG_NAMES.get(key)
                     or "Auto-detect")
             self.note_lang_var.set(name)
         except Exception:
@@ -1584,6 +1590,8 @@ class NoteTabMixin:
                 return list(WHISPER_MODEL_CHOICES.keys())
             if kind == "Qwen3-ASR":
                 return list(QWEN_MODEL_CHOICES.keys())
+            if kind == "Cohere Transcribe 2":
+                return list(COHERE_MODEL_CHOICES.keys())
             if kind == "Granite":
                 return list(GRANITE_MODEL_CHOICES.keys())
             if kind == "Granite 2B":
@@ -1624,6 +1632,13 @@ class NoteTabMixin:
                 cur = str(self.note_lang_var.get() or "")
                 if cur not in vals:
                     self.note_lang_var.set(vals[0] if vals else "Auto-detect")
+            elif kind == "Cohere Transcribe 2":
+                vals = [COHERE_LANG_NAMES.get(c, c)
+                        for c in COHERE_SRT_IN_CODES]
+                self.note_lang_menu.configure(values=vals, state="normal")
+                cur = str(self.note_lang_var.get() or "")
+                if cur not in vals:
+                    self.note_lang_var.set(vals[0] if vals else "Auto-detect")
             elif kind == "Granite 2B":
                 vals = [SRT_LANG_NAMES.get(c, c)
                         for c in GRANITE2B_SRT_IN_CODES]
@@ -1649,6 +1664,9 @@ class NoteTabMixin:
             if kind == "Qwen3-ASR":
                 return QWEN_MODEL_CHOICES_REV.get(
                     str(wmid or "qwen3-asr-1.7b-q8_0"))
+            if kind == "Cohere Transcribe 2":
+                return COHERE_MODEL_CHOICES_REV.get(
+                    str(wmid or "cohere-transcribe-2.0-q8_0"))
             if kind == "Granite":
                 return GRANITE_MODEL_CHOICES_REV.get(
                     str(wmid or "granite-5.0-470m-q8_0"))

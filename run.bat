@@ -112,15 +112,16 @@ echo Online Whisper install failed, trying offline wheels...
 "%~dp0venv\Scripts\python.exe" -m pip install --no-index --find-links="%~dp0wheels" -r requirements-whisper.txt
 if errorlevel 1 echo Warning: Whisper deps failed. Moonshine still works.
 :CHECK_QWEN
-rem Qwen3-ASR: transcribe-cpp + transcribe-cpp-native (ggml CPU/Vulkan backends).
+rem Qwen3-ASR and Cohere Transcribe 2: transcribe-cpp + transcribe-cpp-native
+rem (ggml CPU/Vulkan backends).
 if not defined NEED_QWEN goto GPU_NOTE
 if not exist "requirements-qwen.txt" goto GPU_NOTE
-echo Installing Qwen3-ASR dependencies (transcribe-cpp, CPU+Vulkan)...
+echo Installing Qwen3-ASR / Cohere Transcribe 2 dependencies (transcribe-cpp, CPU+Vulkan)...
 "%~dp0venv\Scripts\python.exe" -m pip install -r requirements-qwen.txt
 if not errorlevel 1 goto GPU_NOTE
 echo Online Qwen install failed, trying offline wheels...
 "%~dp0venv\Scripts\python.exe" -m pip install --no-index --find-links="%~dp0wheels" -r requirements-qwen.txt
-if errorlevel 1 echo Warning: Qwen3-ASR deps failed. Other engines still work.
+if errorlevel 1 echo Warning: Qwen3-ASR / Cohere deps failed. Other engines still work.
 :GPU_NOTE
 set "PATH=%~dp0venv\Scripts;%~dp0python;%POLYSTT_USER_PATH%"
 rem Warning only here (never a surprise 2.5GB download on launch).

@@ -154,12 +154,13 @@ class LiveTabMixin:
         is_canary = value == "Canary-1B"
         is_whisper = value == "Whisper"
         is_qwen = value == "Qwen3-ASR"
+        is_cohere = value == "Cohere Transcribe 2"
         try:
             self.model_menu.configure(state=self._model_menu_state(value))
             self._sync_task_menu(value)
             self.canary_lang_menu.configure(
                 state="normal" if is_canary or is_whisper or is_qwen
-                else "disabled")
+                or is_cohere else "disabled")
         except Exception:
             pass
         if self._engine_callback:
@@ -265,8 +266,9 @@ class LiveTabMixin:
     @staticmethod
     def _model_menu_state(engine_kind: str) -> str:
         return ("normal" if engine_kind in ("Moonshine v2", "Whisper",
-                                           "Qwen3-ASR", "Granite",
-                                           "Granite 2B")
+                                           "Qwen3-ASR",
+                                           "Cohere Transcribe 2",
+                                           "Granite", "Granite 2B")
                 else "disabled")
 
     def set_model_options(self, values, current: str, callback: Callable,
@@ -346,7 +348,8 @@ class LiveTabMixin:
         self.engine_var.set(engine if engine in ENGINE_CHOICES else "Moonshine v2")
         self.canary_task_var.set(task if task in CANARY_TASKS else "transcribe")
         self.canary_lang_var.set(SRT_LANG_NAMES.get(src_lang, "Auto-detect"))
-        is_heavy = (engine in ("Canary-1B", "Whisper", "Qwen3-ASR"))
+        is_heavy = (engine in ("Canary-1B", "Whisper", "Qwen3-ASR",
+                               "Cohere Transcribe 2"))
         try:
             self.model_menu.configure(state=self._model_menu_state(engine))
 

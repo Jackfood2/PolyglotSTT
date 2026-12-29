@@ -289,7 +289,7 @@ class DialogsMixin:
         ctk.CTkLabel(
             win, text="Bias transcription toward names, jargon and acronyms. "
             "Moonshine v2 and Canary-1B have no equivalent setting, so only "
-            "Whisper and Qwen3-ASR can use this list.",
+            "Whisper, Qwen3-ASR and Granite 2B can use this list.",
             font=("Segoe UI", 10), text_color=FG_DIM, wraplength=580,
             justify="left").pack(anchor="w", padx=16, pady=(0, 8))
 

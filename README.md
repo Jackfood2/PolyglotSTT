@@ -1,15 +1,15 @@
 # PolyglotSTT
 
 Offline, on-device speech-to-text for Windows: hold-to-talk live dictation
-plus video/audio-to-SRT subtitle generation. Six engines, multilingual
+plus video/audio-to-SRT subtitle generation. Seven engines, multilingual
 transcription — and **translation to English** on Whisper, Canary-1B and
 Granite Speech 5.0 2B. No API keys, no cloud, no admin rights needed once
 set up.
 
 > Windows 10/11 only. The app window is titled "MoonshineSTT" (original
 > project name); the repository is named PolyglotSTT because it now covers
-> Moonshine v2, NVIDIA Canary-1B, Whisper, Qwen3-ASR and the Granite Speech
-> family (470M TurboCTC and 5.0 2B).
+> Moonshine v2, NVIDIA Canary-1B, Whisper, Qwen3-ASR, Cohere Transcribe 2
+> and the Granite Speech family (470M TurboCTC and 5.0 2B).
 
 ## Engines
 
@@ -19,6 +19,7 @@ set up.
 | Canary-1B | Accurate ASR + translation to English | Source: German, English, Spanish, French (`auto` → English) |
 | Whisper | Full-size Whisper, native timestamps, word-level alignment | ~100 source languages; `transcribe` keeps source, `translate` outputs English |
 | Qwen3-ASR | 1.7B GGUF ASR (Q8_0 → Q4_K_M), 30 languages, transcription only | 30 languages incl. zh/yue/ja/ko/ar/hi/th/vi/tr/… ; keeps the spoken language |
+| Cohere Transcribe 2 | 2B / 450M Nano GGUF ASR (Q8_0 → Q4_K_M), 14 languages, punctuation + word timestamps, transcription only | en/fr/de/it/es/pt/el/nl/pl/zh/ja/ko/vi/ar (`auto` or pinned); keeps the spoken language |
 | Granite 5.0 TurboCTC | 470M GGUF CTC ASR (Q8_0 → Q4_K_M), English only, transcription only | English |
 | Granite Speech 5.0 2B | 2B speech-LLM, punctuation + keyword biasing, translate to English | en/fr/de/es/pt/ja (`auto` or pinned); English output |
 
@@ -31,7 +32,14 @@ large-v3 for English output. Canary-1B likewise only carries `de/en/es/fr`
 language tokens — anything else fails fast with a message pointing at
 Whisper. **Qwen3-ASR is transcription-only**: it has no translate task and
 emits no timestamps, so SRT runs it over VAD chunks (like Canary) and takes
-cue timing from the chunk boundaries. **Granite 5.0 TurboCTC** is the speed
+cue timing from the chunk boundaries. **Cohere Transcribe 2** (and its
+smaller, faster **Nano** variant) is transcription-only too, but unlike
+Qwen3-ASR it returns punctuation, capitalisation and word-level timestamps
+from a single pass, so SRT subtitles split on measured word boundaries
+instead of VAD chunks. It runs through the same `transcribe.cpp` GGUF
+runtime as Qwen3-ASR (CPU + Vulkan) and is selectable in Live, Note, SRT
+and Import. It has no vocabulary or prompt input, so the Dictionary does
+not apply to it. **Granite 5.0 TurboCTC** is the speed
 engine: a 470M encoder-only CTC model that runs roughly 9x faster than
 Qwen3-ASR here (measured 24x realtime on Vulkan) and costs 700 MB of RAM,
 which makes it the best choice for Live dictation. It is English-only,
@@ -71,6 +79,9 @@ Moonshine stay on CPU.
   automatically (Vulkan on Intel/AMD/NVIDIA iGPUs and GPUs, CPU otherwise).
   Set `"compute": "cpu"` to force CPU; the chosen backend is logged at load
   (`qwen3_asr: using vulkan backend: Vulkan0`).
+- **Cohere Transcribe 2** → same `transcribe.cpp` backend choice as
+  Qwen3-ASR (Vulkan where available, CPU otherwise), logging
+  `cohere_v2: using vulkan backend: Vulkan0` at load.
 - **Granite** → same `transcribe.cpp` backend choice as Qwen3-ASR
   (`granite5_ctc: using vulkan backend: Vulkan0`).
 - **Granite 2B** → CUDA `bfloat16` when the GPU has room, float32 on CPU
@@ -102,7 +113,10 @@ Moonshine stay on CPU.
    follows the engine: Moonshine sizes, downloadable Whisper sizes (Tiny
    75MB → Large v3 3GB; Large v3 Turbo 1.6GB, fetched once on first pick),
    the fixed Canary-1B, Qwen3-ASR 1.7B in Q8_0 (2.2GB, default) →
-   Q6_K (1.7GB) → Q5_K_M (1.5GB) → Q4_K_M (1.3GB), Granite 5.0
+   Q6_K (1.7GB) → Q5_K_M (1.5GB) → Q4_K_M (1.3GB), Cohere Transcribe 2
+   in Q8_0 (2.3GB, default) → Q6_K (1.8GB) → Q5_K_M (1.6GB) → Q4_K_M
+   (1.4GB) and Cohere Transcribe 2 Nano Q8_0 (528MB, fast) → Q6_K
+   (421MB) → Q5_K_M (386MB) → Q4_K_M (335MB, smallest), Granite 5.0
    TurboCTC 470M in Q8_0 (506MB, default) → Q6_K (392MB) → Q5_K_M (336MB)
    → Q4_K_M (279MB), or Granite Speech 5.0 2B (4.8GB Transformers default,
    Q8_0 3.0GB, Q6_K 2.6GB). Whisper generations: v1
@@ -122,8 +136,8 @@ Moonshine stay on CPU.
   terms) with the context appended. If the list is too long for an
   enabled engine the dialog asks whether to trim it, keep it (extra terms are
   ignored) or go back and edit; engines that are not installed are greyed out.
-  Moonshine v2, Canary-1B and Granite TurboCTC have no equivalent knob, so
-  they are not offered.
+  Moonshine v2, Canary-1B, Cohere Transcribe 2 and Granite TurboCTC have
+  no equivalent knob, so they are not offered.
 - **SRT File tab** — queue one or many video/audio files (batch runs one by
   one, failures don't stop the queue), pick an output folder, generate
   `.srt` with live progress bar, per-file status list, per-chunk log,
@@ -149,8 +163,8 @@ Moonshine stay on CPU.
   line.
 - **Import tab** — drag & drop (or Browse) any audio/video
   (`wav/mp3/m4a/mp4/mkv/avi/mov/…`), *Transcribe File* runs it through
-  this tab's own engine (Whisper single-pass, Canary/Qwen/Moonshine
-  VAD-chunked)
+  this tab's own engine (Whisper and Cohere Transcribe 2 single-pass,
+  Canary/Qwen/Moonshine VAD-chunked)
   with progress + cancel, then appends the result **one sentence per line**
   (Latin + CJK aware, abbreviations kept) into its own editable box.
   *Save as TXT* writes UTF-8, *Copy All* copies to clipboard; quit warns
@@ -224,8 +238,10 @@ Moonshine stay on CPU.
   otherwise fall back to system Python 3.11).
 - Disk for models (see below) and patience on first run (large downloads).
 - ~16 GB RAM if you use Canary-1B; ~4 GB free for Qwen3-ASR (2.8 GB
-  resident for the default Q8_0 model), ~1 GB free for Granite (700 MB
-  resident), ~7 GB free for Granite 2B in Transformers form (or ~3 GB for
+  resident for the default Q8_0 model), ~3.5 GB free for Cohere
+  Transcribe 2 (3.2 GB resident for Q8_0; Nano Q4_K_M needs about 1 GB),
+  ~1 GB free for Granite (700 MB resident), ~7 GB free for Granite 2B in
+  Transformers form (or ~3 GB for
   its Q8_0/Q6_K GGUF builds). Whisper runs on CPU:
   large-v3-turbo is the fast default for transcription; large-v3 is slower
   but supports translation.
@@ -244,9 +260,9 @@ run_windowless.vbs :: same, with no console window at all (needs venv set up)
 folder when present, then caches wheels there for fully-offline reinstalls.
 It installs the base, Whisper, Canary, Qwen3-ASR and Granite 2B dependency
 groups; the Canary group is large, and setup warns but continues if it cannot
-be installed. Qwen3-ASR needs `transcribe-cpp` + `transcribe-cpp-native`
-(`requirements-qwen.txt`), whose native wheel bundles the CPU and Vulkan
-backends — no CUDA toolkit required. Granite 2B needs `torch` +
+be installed. Qwen3-ASR and Cohere Transcribe 2 share `transcribe-cpp` +
+`transcribe-cpp-native` (`requirements-qwen.txt`), whose native wheel bundles
+the CPU and Vulkan backends — no CUDA toolkit required. Granite 2B needs `torch` +
 `transformers` + `torchaudio` (`requirements-granite2b.txt`, CPU wheels by
 default); its GGUF variants need no Python packages beyond
 `huggingface_hub`, because they run on a pinned llama.cpp build that the
@@ -261,13 +277,15 @@ and does not survive being moved. `models_cache\` is not included; copy it
 across, or let the engines download on first use where there is internet.
 
 **Updating an existing install with no internet:** `make_offline_update.bat`
-upgrades a 1.4.16 / 1.4.17 / 1.4.18 / 1.5 / 1.6 / 1.6.1 install to 1.6.2. Run it on a machine
-that has PolyglotSTT working and has internet: it audits `wheels\` against
-every requirements file, re-downloads whatever cannot resolve offline,
-rebuilds a portable `python\` runtime, stages the source, wheels and the
-Granite 470M / 2B GGUF weights, then writes split WinRAR volumes (990 MB
-each) to your Desktop. Carry those volumes to the offline machine, extract
-them, and run the bundled script with the target folder:
+upgrades a v1.6.3 install to v1.7 (older 1.4.16+ installs work too). Run it
+on a machine that has PolyglotSTT working and has internet: it audits
+`wheels\` against every requirements file, re-downloads whatever cannot
+resolve offline, rebuilds a portable `python\` runtime, stages the v1.7
+source, wheels and the Cohere Transcribe 2 GGUF weights (full Q8_0 plus
+Nano Q8_0, fetching them from Hugging Face first if they are not already in
+`models_cache\cohere-transcribe-2`), then writes split WinRAR volumes
+(990 MB each) to your Desktop. Carry those volumes to the offline machine,
+extract them, and run the bundled script with the target folder:
 
 ```bat
 apply_offline_update.bat "D:\Apps\PolyglotSTT"
@@ -307,6 +325,8 @@ connection — grab them manually:
 | `Systran/faster-whisper-large-v3` | ~3 GB | <https://huggingface.co/Systran/faster-whisper-large-v3> — auto-downloaded by Faster-Whisper; pick size in the Live tab *Model* row; each size downloads once on first selection | `models_cache\whisper-models\` |
 | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` | ~1.6 GB | <https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo> — fast default for `transcribe`; **cannot translate by design**, so the app blocks it in `translate` mode | `models_cache\whisper-models\` |
 | `handy-computer/Qwen3-ASR-1.7B-gguf` | 2.2 GB (Q8_0) / 1.7 / 1.5 / 1.3 GB | <https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf> — single `.gguf` files, auto-downloaded on first pick; drop `Qwen3-ASR-1.7B-Q8_0.gguf` (or any quant) at `models_cache\qwen3-asr\` for fully-offline use | `models_cache\qwen3-asr\` |
+| `handy-computer/cohere-transcribe-2.0-gguf` | 2.35 GB (Q8_0) / 1.84 / 1.66 / 1.40 GB | <https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf> — full 2B model, single `.gguf` files auto-downloaded on first pick; drop `cohere-transcribe-2.0-Q8_0.gguf` at `models_cache\cohere-transcribe-2\` for fully-offline use. Apache-2.0, 14 languages, punctuation + word timestamps, transcription only. | `models_cache\cohere-transcribe-2\` |
+| `handy-computer/cohere-transcribe-2.0-nano-gguf` | 528 MB (Q8_0) / 421 / 386 / 335 MB | <https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf> — Nano (450M) variant, same format and language list, much faster and lighter. | `models_cache\cohere-transcribe-2\` |
 | `handy-computer/granite-speech-5.0-470m-turboctc-gguf` | 506 MB (Q8_0) / 392 / 336 / 279 MB | <https://huggingface.co/handy-computer/granite-speech-5.0-470m-turboctc-gguf> — single `.gguf` files, auto-downloaded on first pick; drop `granite-speech-5.0-470m-turboctc-Q8_0.gguf` at `models_cache\granite\` for fully-offline use. Apache-2.0, English only. | `models_cache\granite\` |
 | `ibm-granite/granite-speech-5.0-2b` | ~4.8 GB (Transformers snapshot) | <https://huggingface.co/ibm-granite/granite-speech-5.0-2b> — the default Granite 2B backend, auto-downloaded on first pick. Apache-2.0, en/fr/de/es/pt/ja, punctuated output, translates to English. | `models_cache\granite-2b\` (+ `models_cache\huggingface\`) |
 | `ibm-granite/granite-speech-5.0-2b-GGUF` | 3.0 GB (Q8_0) / 2.6 GB (Q6_K), each incl. the 1.1 GB f16 audio projector | <https://huggingface.co/ibm-granite/granite-speech-5.0-2b-GGUF> — optional llama.cpp builds, downloaded only when picked. The engine also fetches the pinned llama.cpp `b9768` CPU runtime (~17 MB) once. | `models_cache\granite-2b-gguf\` and `models_cache\llama.cpp\b9768\` |
@@ -406,6 +426,7 @@ srt.py             SRT backend: ffmpeg extract, VAD, word-anchored cue packing,
 canary_engine.py   Canary-1B wrapper (NeMo, offline, language-validated)
 whisper_engine.py  Faster-Whisper wrapper (large-v3 / turbo, per-call task/lang overrides)
 qwen_engine.py     Qwen3-ASR wrapper (transcribe.cpp GGUF, 30 languages, no timestamps)
+cohere_engine.py   Cohere Transcribe 2 / Nano wrapper (transcribe.cpp GGUF, 14 languages, word timestamps)
 granite_engine.py  Granite Speech 5.0 TurboCTC wrapper (transcribe.cpp GGUF,
                  English only, fastest, no punctuation/timestamps)
 granite2b_engine.py Granite Speech 5.0 2B wrapper (Transformers default, optional
@@ -413,7 +434,7 @@ granite2b_engine.py Granite Speech 5.0 2B wrapper (Transformers default, optiona
 gpu.py             dGPU/VRAM/NVENC detection, device recommendation
 setup.bat          one-click setup (venv, deps, wheels cache, Moonshine model)
 run.bat            one-click launch (dependency self-check)
-requirements*.txt  dependency pins (base / Canary / Whisper / Qwen / Granite 2B)
+requirements*.txt  dependency pins (base / Canary / Whisper / Qwen + Cohere / Granite 2B)
 ```
 
 ## Troubleshooting
@@ -456,6 +477,45 @@ requirements*.txt  dependency pins (base / Canary / Whisper / Qwen / Granite 2B)
   and reburn to relearn.
 
 ## Changelog
+
+### v1.7
+
+Cohere Transcribe 2 integration, on top of v1.6.3.
+
+- **New engine: Cohere Transcribe 2** (2B) and **Cohere Transcribe 2 Nano**
+  (450M), selectable in Live, Note, SRT File and Import. Both are Apache-2.0,
+  14-language, transcription-only ASR models that emit punctuation,
+  capitalisation and word-level timestamps from a single pass. They run as
+  single `.gguf` files through the same `transcribe.cpp` runtime as
+  Qwen3-ASR (CPU + Vulkan), stored in `models_cache\cohere-transcribe-2\`.
+- **Model choices:** full model in Q8_0 (2.35 GB, default) / Q6_K / Q5_K_M /
+  Q4_K_M, and Nano in Q8_0 (528 MB, fast) / Q6_K / Q5_K_M / Q4_K_M (335 MB,
+  smallest). Missing files download automatically on first pick (from
+  `handy-computer/cohere-transcribe-2.0-gguf` and
+  `handy-computer/cohere-transcribe-2.0-nano-gguf`) and appear in the Model
+  Manager with sizes, in-use protection and delete.
+- **Languages:** `auto`, en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi,
+  ar. The spoken language is kept (no translation task); the SRT output
+  picker stays disabled and mirrors the input. Note and SRT use their own
+  language pickers, Live uses the source-language picker.
+- **SRT:** single-pass full-file transcription with native word timestamps,
+  so cues split on measured word boundaries even for long files. If word or
+  segment timing is rejected it falls back to segment-only timing and then
+  to VAD chunks. ETA tracking has a `cohere` family.
+- **Import:** single-pass transcription with timestamps (like Whisper),
+  falling back to the VAD chunk path if the single pass fails.
+- **Per-tab engines, RAM accounting, unload/swap, dual-engine prompts, Note,
+  Import and SRT job snapshots** all know the new engine. The Dictionary does
+  not apply to Cohere (the API has no vocabulary or prompt input).
+- **Fixed:** the Live tab's selection now reports the configured model for
+  heavy engines (`qwen_model`, `cohere_model`, `granite_model`,
+  `granite2b_model`) instead of the default Q8_0, so ready-state and RAM
+  estimates are right for non-default quants.
+- **Offline update from v1.6.3:** `make_offline_update.bat` now builds
+  `PolyglotSTT-update-v1.7-offline` with the v1.7 source, wheels, portable
+  Python and the Cohere Transcribe 2 Q8_0 + Nano Q8_0 weights;
+  `apply_offline_update.bat` upgrades a v1.6.3 install with no network.
+  `run.bat` / `setup.bat` / `setup_offline.bat` messages mention Cohere too.
 
 ### v1.6.3
 

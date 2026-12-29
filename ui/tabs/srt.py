@@ -7,7 +7,7 @@ import customtkinter as ctk
 import threading
 from typing import Optional, Callable, Tuple
 from ui.theme import ACCENT, ACCENT_DARK, ACCENT_GLOW, SUCCESS, DANGER, BG_CARD, BG_INPUT, FG_PRIMARY, FG_SECONDARY, FG_DIM, BTN_DIM, BTN_DIM_HOVER, BTN_GO_HOVER, BTN_DANGER_HOVER, BTN_BURN, BTN_BURN_HOVER, BTN_TEXT, theme_color
-from ui.choices import MODEL_CHOICES, MODEL_CHOICES_REV, WHISPER_MODEL_CHOICES, WHISPER_MODEL_CHOICES_REV, CANARY_MODEL_LABEL, ENGINE_CHOICES, WHISPER_LANGS, SRT_LANG_NAMES, SRT_LANG_DISPLAY, CANARY_LIVE_SRC_CODES, CANARY_SRT_IN_CODES, CANARY_SRT_OUT_CODES, WHISPER_SRT_IN_CODES, WHISPER_SRT_OUT_CODES, QWEN_MODEL_CHOICES, QWEN_MODEL_CHOICES_REV, QWEN_SRT_IN_CODES, QWEN_LANG_NAMES, GRANITE_MODEL_CHOICES, GRANITE_MODEL_CHOICES_REV, GRANITE_SRT_IN_CODES, GRANITE2B_MODEL_CHOICES, GRANITE2B_MODEL_CHOICES_REV, GRANITE2B_SRT_IN_CODES, GRANITE2B_SRT_OUT_CODES, BURN_SPEED_HELP, lang_display, lang_code_from_display
+from ui.choices import MODEL_CHOICES, MODEL_CHOICES_REV, WHISPER_MODEL_CHOICES, WHISPER_MODEL_CHOICES_REV, CANARY_MODEL_LABEL, ENGINE_CHOICES, WHISPER_LANGS, SRT_LANG_NAMES, SRT_LANG_DISPLAY, CANARY_LIVE_SRC_CODES, CANARY_SRT_IN_CODES, CANARY_SRT_OUT_CODES, WHISPER_SRT_IN_CODES, WHISPER_SRT_OUT_CODES, QWEN_MODEL_CHOICES, QWEN_MODEL_CHOICES_REV, QWEN_SRT_IN_CODES, QWEN_LANG_NAMES, COHERE_MODEL_CHOICES, COHERE_MODEL_CHOICES_REV, COHERE_SRT_IN_CODES, COHERE_LANG_NAMES, GRANITE_MODEL_CHOICES, GRANITE_MODEL_CHOICES_REV, GRANITE_SRT_IN_CODES, GRANITE2B_MODEL_CHOICES, GRANITE2B_MODEL_CHOICES_REV, GRANITE2B_SRT_IN_CODES, GRANITE2B_SRT_OUT_CODES, BURN_SPEED_HELP, lang_display, lang_code_from_display
 
 
 class SrtTabMixin:
@@ -504,6 +504,8 @@ class SrtTabMixin:
                 return list(WHISPER_MODEL_CHOICES.keys())
             if kind == "Qwen3-ASR":
                 return list(QWEN_MODEL_CHOICES.keys())
+            if kind == "Cohere Transcribe 2":
+                return list(COHERE_MODEL_CHOICES.keys())
             if kind == "Granite":
                 return list(GRANITE_MODEL_CHOICES.keys())
             if kind == "Granite 2B":
@@ -543,6 +545,9 @@ class SrtTabMixin:
             if kind == "Qwen3-ASR":
                 return QWEN_MODEL_CHOICES_REV.get(
                     str(wmid or "qwen3-asr-1.7b-q8_0"))
+            if kind == "Cohere Transcribe 2":
+                return COHERE_MODEL_CHOICES_REV.get(
+                    str(wmid or "cohere-transcribe-2.0-q8_0"))
             if kind == "Granite":
                 return GRANITE_MODEL_CHOICES_REV.get(
                     str(wmid or "granite-5.0-470m-q8_0"))
@@ -628,6 +633,10 @@ class SrtTabMixin:
             srt_in_codes = list(QWEN_SRT_IN_CODES)
             srt_out_codes = []
             out_locked = True
+        elif kind == "Cohere Transcribe 2":
+            srt_in_codes = list(COHERE_SRT_IN_CODES)
+            srt_out_codes = []
+            out_locked = True
         elif kind == "Granite":
             srt_in_codes = list(GRANITE_SRT_IN_CODES)
             srt_out_codes = []
@@ -646,9 +655,11 @@ class SrtTabMixin:
                 srt_out_codes = [c for c in srt_out_codes if c != "en"]
 
 
-        has_lang = kind in ("Canary-1B", "Whisper", "Qwen3-ASR", "Granite 2B")
+        has_lang = kind in ("Canary-1B", "Whisper", "Qwen3-ASR",
+                            "Cohere Transcribe 2", "Granite", "Granite 2B")
         def _disp(c):
-            return SRT_LANG_NAMES.get(c) or QWEN_LANG_NAMES.get(c) or c
+            return (SRT_LANG_NAMES.get(c) or QWEN_LANG_NAMES.get(c)
+                    or COHERE_LANG_NAMES.get(c) or c)
         try:
             self.srt_input_lang_menu.configure(
                 values=[_disp(c) for c in srt_in_codes])
@@ -2061,7 +2072,8 @@ class SrtTabMixin:
         if in_display:
             self.srt_input_lang_var.set(in_display)
         try:
-            _locked = self.get_srt_engine_kind() in ("Qwen3-ASR", "Granite")
+            _locked = self.get_srt_engine_kind() in (
+                "Qwen3-ASR", "Cohere Transcribe 2", "Granite")
         except Exception:
             _locked = False
         if _locked:
@@ -2076,7 +2088,8 @@ class SrtTabMixin:
         in_code = lang_code_from_display(in_display, "auto")
         out_code = lang_code_from_display(out_display, "en")
         try:
-            if self.get_srt_engine_kind() in ("Qwen3-ASR", "Granite"):
+            if self.get_srt_engine_kind() in (
+                    "Qwen3-ASR", "Cohere Transcribe 2", "Granite"):
 
                 out_code = in_code
         except Exception:
@@ -2090,19 +2103,23 @@ class SrtTabMixin:
         eng = engine_kind or self.engine_var.get()
         is_canary = (eng == "Canary-1B")
         is_qwen = (eng == "Qwen3-ASR")
+        is_cohere = (eng == "Cohere Transcribe 2")
         is_granite = (eng == "Granite")
         is_granite2b = (eng == "Granite 2B")
         if is_canary:
             live_codes = CANARY_LIVE_SRC_CODES
         elif is_qwen:
             live_codes = QWEN_SRT_IN_CODES
+        elif is_cohere:
+            live_codes = COHERE_SRT_IN_CODES
         elif is_granite:
             live_codes = GRANITE_SRT_IN_CODES
         elif is_granite2b:
             live_codes = GRANITE2B_SRT_IN_CODES
         else:
             live_codes = WHISPER_LANGS
-        live_displays = [SRT_LANG_NAMES.get(c) or QWEN_LANG_NAMES.get(c) or c
+        live_displays = [SRT_LANG_NAMES.get(c) or QWEN_LANG_NAMES.get(c)
+                         or COHERE_LANG_NAMES.get(c) or c
                          for c in live_codes]
         try:
             self.canary_lang_menu.configure(values=live_displays)
@@ -2113,6 +2130,7 @@ class SrtTabMixin:
                 fallback_code = "auto" if "auto" in live_codes else live_codes[0]
                 fallback = (SRT_LANG_NAMES.get(fallback_code)
                             or QWEN_LANG_NAMES.get(fallback_code)
+                            or COHERE_LANG_NAMES.get(fallback_code)
                             or fallback_code)
                 self.canary_lang_var.set(fallback)
                 self._on_canary_lang_changed(fallback)
@@ -2128,11 +2146,14 @@ class SrtTabMixin:
             pass
 
     def set_srt_lang_state(self, engine_kind: str, can_translate: bool = True):
-        has_lang = engine_kind in ("Canary-1B", "Whisper", "Qwen3-ASR")
+        has_lang = engine_kind in ("Canary-1B", "Whisper", "Qwen3-ASR",
+                                   "Cohere Transcribe 2", "Granite",
+                                   "Granite 2B")
         try:
             state = "normal" if has_lang else "disabled"
             self.srt_input_lang_menu.configure(state=state)
-            if engine_kind == "Qwen3-ASR" or not can_translate:
+            if engine_kind in ("Qwen3-ASR", "Cohere Transcribe 2") \
+                    or not can_translate:
 
                 self.srt_output_lang_menu.configure(state="disabled")
             else:
@@ -2143,6 +2164,10 @@ class SrtTabMixin:
             elif engine_kind == "Qwen3-ASR":
                 hint = ("Qwen3-ASR transcribes 30 languages in the spoken language "
                         "(no translation). Output mirrors the input language.")
+            elif engine_kind == "Cohere Transcribe 2":
+                hint = ("Cohere Transcribe 2 transcribes 14 languages in the "
+                        "spoken language (no translation), with punctuation "
+                        "and word timestamps. Output mirrors the input language.")
             elif engine_kind == "Granite":
                 hint = ("Granite TurboCTC is English only and has no timestamps "
                         "of its own: SRT cues come from VAD chunks, and output "
@@ -2159,7 +2184,8 @@ class SrtTabMixin:
                 hint = ("Whisper: output English to translate into English, or pick "
                         "the spoken language to transcribe it as-is (Auto = detect).")
             else:
-                hint = "Only Whisper, Canary-1B and Qwen3-ASR support language selection"
+                hint = ("Only Whisper, Canary-1B, Qwen3-ASR and Cohere "
+                        "Transcribe 2 support language selection")
             self.srt_lang_hint.configure(text=hint)
         except Exception:
             pass

@@ -99,7 +99,7 @@ def apply_badge_map(values, status_fn=None):
 
 
 ENGINE_CHOICES = ["Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR",
-                  "Granite", "Granite 2B"]
+                  "Cohere Transcribe 2", "Granite", "Granite 2B"]
 
 
 try:
@@ -118,6 +118,38 @@ except Exception:
 
 
 QWEN_MODEL_LABEL = "Qwen3-ASR 1.7B (2.2GB, 30 languages)"
+
+
+try:
+    from cohere_engine import (COHERE_MODEL_CHOICES as _CMC,
+                                COHERE_MODEL_CHOICES_REV as _CMCR)
+    COHERE_MODEL_CHOICES = dict(_CMC)
+    COHERE_MODEL_CHOICES_REV = dict(_CMCR)
+except Exception:
+    COHERE_MODEL_CHOICES = {
+        "Cohere Transcribe 2 Q8_0 (2.3GB, best)":
+            "cohere-transcribe-2.0-q8_0",
+        "Cohere Transcribe 2 Q6_K (1.8GB)":
+            "cohere-transcribe-2.0-q6_k",
+        "Cohere Transcribe 2 Q5_K_M (1.6GB)":
+            "cohere-transcribe-2.0-q5_k_m",
+        "Cohere Transcribe 2 Q4_K_M (1.4GB)":
+            "cohere-transcribe-2.0-q4_k_m",
+        "Cohere Transcribe 2 Nano Q8_0 (528MB, fast)":
+            "cohere-transcribe-2.0-nano-q8_0",
+        "Cohere Transcribe 2 Nano Q6_K (421MB)":
+            "cohere-transcribe-2.0-nano-q6_k",
+        "Cohere Transcribe 2 Nano Q5_K_M (386MB)":
+            "cohere-transcribe-2.0-nano-q5_k_m",
+        "Cohere Transcribe 2 Nano Q4_K_M (335MB, smallest)":
+            "cohere-transcribe-2.0-nano-q4_k_m",
+    }
+    COHERE_MODEL_CHOICES_REV = {
+        v: k for k, v in COHERE_MODEL_CHOICES.items()
+    }
+
+
+COHERE_MODEL_LABEL = "Cohere Transcribe 2 (2.3GB, 14 languages)"
 
 
 try:
@@ -239,13 +271,31 @@ QWEN_LANG_NAMES = {
 }
 
 
+# Cohere Transcribe 2 understands 14 languages. It transcribes in the spoken
+# language, so the output picker only ever mirrors the input.
+COHERE_SRT_IN_CODES = [
+    "auto", "en", "fr", "de", "it", "es", "pt", "el", "nl", "pl",
+    "zh", "ja", "ko", "vi", "ar",
+]
+
+COHERE_SRT_OUT_CODES = [c for c in COHERE_SRT_IN_CODES if c != "auto"]
+
+COHERE_LANG_NAMES = {
+    "auto": "Auto-detect", "en": "English", "fr": "French", "de": "German",
+    "it": "Italian", "es": "Spanish", "pt": "Portuguese", "el": "Greek",
+    "nl": "Dutch", "pl": "Polish", "zh": "Chinese", "ja": "Japanese",
+    "ko": "Korean", "vi": "Vietnamese", "ar": "Arabic",
+}
+
+
 # Combined display-name map: every code any tab can show. Shared codes have
-# identical labels in both dicts, so the merge is conflict-free. Handlers that
+# identical labels in the dicts, so the merge is conflict-free. Handlers that
 # do not know which engine produced a menu label use these two helpers instead
 # of SRT_LANG_NAMES/SRT_LANG_CODE_FROM_DISPLAY (which only cover the Whisper
 # subset and would silently collapse "Cantonese" to auto-detect).
 LANG_NAMES_ALL = dict(SRT_LANG_NAMES)
 LANG_NAMES_ALL.update(QWEN_LANG_NAMES)
+LANG_NAMES_ALL.update(COHERE_LANG_NAMES)
 
 LANG_CODE_FROM_DISPLAY_ALL = {v: k for k, v in LANG_NAMES_ALL.items()}
 

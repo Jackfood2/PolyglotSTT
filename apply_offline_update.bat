@@ -3,10 +3,11 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 rem ============================================================
-rem  PolyglotSTT v1.6.2 - offline updater
+rem  PolyglotSTT v1.7 - offline updater
 rem
-rem  Upgrades an existing PolyglotSTT 1.4.16 / 1.4.17 / 1.4.18
-rem  / 1.5 / 1.6 / 1.6.1 install to 1.6.2 with NO internet access.
+rem  Upgrades an existing PolyglotSTT 1.6.3 install to 1.7 with NO
+rem  internet access (older 1.4.16+ installs also work - the whole
+rem  source tree is replaced, and existing models are kept).
 rem
 rem  Run this from the extracted package folder. It finds the
 rem  install next to it, or use:
@@ -18,15 +19,15 @@ rem    1. checks the package carries every wheel + model it needs
 rem    2. checks the target is a PolyglotSTT folder and notes its
 rem       current version
 rem    3. backs up the settings file
-rem    4. copies the v1.6.2 source, wheels, Python runtime and the
-rem       Granite models into the target
+rem    4. copies the v1.7 source, wheels, Python runtime and the
+rem       Cohere Transcribe 2 models into the target
 rem    5. rebuilds venv\ offline and verifies the imports
 rem
 rem  Your models_cache\, notes_audio\ and settings are kept.
 rem  Usage:  apply_offline_update.bat [target] [--no-pause]
 rem ============================================================
 
-set "PKG_VER=1.6.2"
+set "PKG_VER=1.7"
 set "TARGET="
 set "NO_PAUSE="
 for %%a in (%*) do (
@@ -36,12 +37,13 @@ for %%a in (%*) do (
 )
 
 echo ============================================================
-echo  PolyglotSTT offline updater  (target v%PKG_VER%)
+echo  PolyglotSTT offline updater  (target v%PKG_VER%, for v1.6.3)
 echo ============================================================
 echo.
 
 rem ---------------------------------------------------------- payload
 if not exist "%~dp0payload\source\moonshine_stt.py" goto BAD_PACKAGE
+if not exist "%~dp0payload\source\cohere_engine.py" goto BAD_PACKAGE
 
 rem ---------------------------------------------------------- target
 if not defined TARGET (
@@ -73,6 +75,12 @@ if "%OLDVER%"=="%PKG_VER%" (
     echo       This install is already %PKG_VER%. Nothing to upgrade,
     echo       but the dependency check below still runs.
 )
+if "%OLDVER%"=="1.6.3" (
+    echo       Upgrading PolyglotSTT 1.6.3 -^> %PKG_VER% ^(Cohere Transcribe 2^)...
+)
+if not "%OLDVER%"=="1.6.3" if not "%OLDVER%"=="%PKG_VER%" if not "%OLDVER%"=="unknown" (
+    echo       NOTE: this package was built for 1.6.3 - continuing anyway.
+)
 if "%OLDVER%"=="unknown" (
     echo       WARNING: could not read the old version; continuing.
 )
@@ -82,13 +90,17 @@ echo.
 echo [2/6] Checking the package contents...
 set "PROBLEM="
 call :NEED "%~dp0payload\python\python.exe" 50000 "portable Python"
-call :NEED "%~dp0payload\wheels\torch-2.14.1+cpu-cp311-cp311-win_amd64.whl" 100000000 "torch wheel"
-call :NEED "%~dp0payload\wheels\torchaudio-2.11.1+cpu-py3-none-win_amd64.whl" 200000 "torchaudio wheel"
-call :NEED "%~dp0payload\models\granite\granite-speech-5.0-470m-turboctc-Q8_0.gguf" 400000000 "Granite 470M Q8_0"
-call :NEED "%~dp0payload\models\granite-2b-gguf\granite-speech-5.0-2b-Q8_0.gguf" 1400000000 "Granite 2B Q8_0"
-call :NEED "%~dp0payload\models\granite-2b-gguf\mmproj-model-f16.gguf" 800000000 "Granite 2B projector"
-call :NEED "%~dp0payload\models\llama.cpp\b9768\llama-server.exe" 4096 "llama.cpp launcher"
-call :NEED "%~dp0payload\models\llama.cpp\b9768\llama-server-impl.dll" 1000000 "llama.cpp server"
+call :NEED "%~dp0payload\models\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf" 2000000000 "Cohere Transcribe 2 Q8_0"
+call :NEED "%~dp0payload\models\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf" 500000000 "Cohere Transcribe 2 Nano Q8_0"
+call :NEED "%~dp0payload\source\cohere_engine.py" 4096 "Cohere engine module"
+if not exist "%~dp0payload\wheels\transcribe_cpp-*.whl" (
+    echo       MISSING transcribe_cpp wheel
+    set "PROBLEM=1"
+)
+if not exist "%~dp0payload\wheels\transcribe_cpp_native-*.whl" (
+    echo       MISSING transcribe_cpp_native wheel
+    set "PROBLEM=1"
+)
 set /a WCOUNT=0
 for %%w in ("%~dp0payload\wheels\*.whl") do set /a WCOUNT+=1
 echo       Wheel count: %WCOUNT%
@@ -111,7 +123,9 @@ if exist "%TARGET%\moonshine_config.json" (
 rem ---------------------------------------------------------- copy
 echo.
 echo [4/6] Copying v%PKG_VER% files into the install...
-robocopy "%~dp0payload\source" "%TARGET%" /E /NFL /NDL /NJH /NJS /XD "%~dp0payload\source\.git" >nul 2>&1
+rem Never touch the target's settings (this machine's config is not the
+rem user's), and skip stale bytecode so nothing shadows the new source.
+robocopy "%~dp0payload\source" "%TARGET%" /E /NFL /NDL /NJH /NJS /XD "%~dp0payload\source\.git" /XF "moonshine_config.json" "moonshine_config.pre-*.json" "*.pyc" >nul 2>&1
 if errorlevel 8 goto COPY_FAIL
 
 echo       Merging wheels...
@@ -122,12 +136,9 @@ echo       Installing portable Python...
 robocopy "%~dp0payload\python" "%TARGET%\python" /E /NFL /NDL /NJH /NJS >nul 2>&1
 if errorlevel 8 goto COPY_FAIL
 
-echo       Installing Granite models ^(kept if already present^)...
-call :COPYMODEL "%~dp0payload\models\granite\granite-speech-5.0-470m-turboctc-Q8_0.gguf" "%TARGET%\models_cache\granite\granite-speech-5.0-470m-turboctc-Q8_0.gguf"
-call :COPYMODEL "%~dp0payload\models\granite-2b-gguf\granite-speech-5.0-2b-Q8_0.gguf" "%TARGET%\models_cache\granite-2b-gguf\granite-speech-5.0-2b-Q8_0.gguf"
-call :COPYMODEL "%~dp0payload\models\granite-2b-gguf\mmproj-model-f16.gguf" "%TARGET%\models_cache\granite-2b-gguf\mmproj-model-f16.gguf"
-robocopy "%~dp0payload\models\llama.cpp\b9768" "%TARGET%\models_cache\llama.cpp\b9768" /E /XF "*.log" /NFL /NDL /NJH /NJS >nul 2>&1
-if errorlevel 8 goto COPY_FAIL
+echo       Installing Cohere Transcribe 2 models ^(kept if already present^)...
+call :COPYMODEL "%~dp0payload\models\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf" "%TARGET%\models_cache\cohere-transcribe-2\cohere-transcribe-2.0-Q8_0.gguf"
+call :COPYMODEL "%~dp0payload\models\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf" "%TARGET%\models_cache\cohere-transcribe-2\cohere-transcribe-2.0-nano-Q8_0.gguf"
 
 rem ---------------------------------------------------------- venv
 echo.
@@ -142,8 +153,13 @@ if not "%SETUP_RC%"=="0" goto SETUP_FAIL
 rem ---------------------------------------------------------- verify
 echo.
 echo [6/6] Verifying the dependency folder and the imports...
-"%TARGET%\venv\Scripts\python.exe" -c "import importlib.util as u; m=[('moonshine_voice','Moonshine'),('customtkinter','GUI'),('sounddevice','audio in'),('soundcard','desktop audio'),('faster_whisper','Whisper'),('torch','Granite 2B torch'),('torchaudio','Granite 2B torchaudio'),('transformers','Granite 2B transformers'),('transcribe_cpp','Qwen3-ASR')]; [print(('       OK    ' if u.find_spec(k) else '       MISS  ')+v) for k,v in m]" 
+"%TARGET%\venv\Scripts\python.exe" -c "import importlib.util as u; m=[('moonshine_voice','Moonshine'),('customtkinter','GUI'),('sounddevice','audio in'),('soundcard','desktop audio'),('faster_whisper','Whisper'),('torch','Granite 2B torch'),('torchaudio','Granite 2B torchaudio'),('transformers','Granite 2B transformers'),('transcribe_cpp','Qwen3-ASR / Cohere Transcribe 2')]; [print(('       OK    ' if u.find_spec(k) else '       MISS  ')+v) for k,v in m]"
 if errorlevel 1 goto VERIFY_FAIL
+pushd "%TARGET%"
+"%TARGET%\venv\Scripts\python.exe" -c "import capabilities, cohere_engine, moonshine_stt; assert capabilities.model_supports('Cohere Transcribe 2', 'cohere-transcribe-2.0-q8_0', 'transcribe'); print('       OK    cohere_engine / capabilities')"
+set "IMPORT_RC=%errorlevel%"
+popd
+if not "%IMPORT_RC%"=="0" goto VERIFY_FAIL
 
 rem Offline resolution audit: proves wheels\ alone satisfies every group.
 echo.
@@ -161,11 +177,11 @@ echo.
 echo ============================================================
 echo  Update complete:  %OLDVER%  --^>  %NEWVER%
 echo.
-echo  Granite models available offline:
-echo    Granite 5.0 470M TurboCTC  (Q8_0)
-echo    Granite Speech 5.0 2B     (Q8_0 GGUF, llama.cpp)
-echo  The 4.8 GB Transformers copy of Granite 2B is NOT bundled;
-echo  pick the GGUF models in the app, or download it online.
+echo  Cohere Transcribe 2 models available offline:
+echo    Cohere Transcribe 2         Q8_0   ^(2.35 GB, default^)
+echo    Cohere Transcribe 2 Nano    Q8_0   ^(528 MB, fast^)
+echo  Pick Cohere Transcribe 2 in Live, Note, SRT or Import.
+echo  Other models already in models_cache\ are kept.
 echo.
 echo  Start the app with run.bat
 echo ============================================================
@@ -236,7 +252,7 @@ goto FAIL
 :BAD_PACKAGE
 echo ERROR: this script must be run from the extracted package root,
 echo        next to the payload\ folder.
-echo        Missing: payload\source\moonshine_stt.py
+echo        Missing: payload\source\moonshine_stt.py or cohere_engine.py
 goto FAIL
 
 :WHEELS_BAD

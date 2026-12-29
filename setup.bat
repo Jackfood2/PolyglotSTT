@@ -85,12 +85,12 @@ echo Online Whisper install failed, trying offline wheels...
 if errorlevel 1 echo Warning: Whisper deps failed. Moonshine still works.
 :INSTALL_QWEN
 if not exist "requirements-qwen.txt" goto GPU_TORCH
-echo Installing Qwen3-ASR dependencies (transcribe.cpp, CPU+Vulkan)...
+echo Installing Qwen3-ASR / Cohere Transcribe 2 dependencies (transcribe.cpp, CPU+Vulkan)...
 "%~dp0venv\Scripts\python.exe" -m pip install -r requirements-qwen.txt
 if not errorlevel 1 goto GPU_TORCH
 echo Online Qwen3-ASR install failed, trying offline wheels...
 "%~dp0venv\Scripts\python.exe" -m pip install --no-index --find-links="%~dp0wheels" -r requirements-qwen.txt
-if errorlevel 1 echo Warning: Qwen3-ASR deps failed. Other engines still work.
+if errorlevel 1 echo Warning: Qwen3-ASR / Cohere deps failed. Other engines still work.
 goto GPU_TORCH
 :GPU_TORCH
 rem nvidia-smi lives outside the minimal PATH, so restore the user's PATH.

@@ -32,6 +32,7 @@ ETA_DEFAULTS = {
     "whisper": 1.0,
     "canary": 3.0,
     "qwen": 2.0,
+    "cohere": 1.0,
     "granite": 0.05,
     "granite2b": 1.5,
     "moonshine": 0.3,
@@ -128,6 +129,7 @@ _ERROR_PREFIXES = (
     "[whisper error:",
     "[canary error:",
     "[qwen error:",
+    "[cohere error:",
     "[granite error:",
     "[granite 2b error:",
     "[moonshine error:",
@@ -440,6 +442,8 @@ def _eta_key_for(engine_kind, arch=0) -> str:
         return "canary"
     if "qwen" in kind:
         return "qwen"
+    if "cohere" in kind:
+        return "cohere"
     # Granite Speech 5.0 2B first: "granite 2b" also contains "granite".
     if "granite 2b" in kind or "granite2b" in kind:
         return "granite2b"
@@ -1978,6 +1982,8 @@ def run_srt_job(
     live_cb: Optional[Callable[[str], None]] = None,
     get_qwen_engine: Optional[Callable] = None,
     qwen_src: str = "auto",
+    get_cohere_engine: Optional[Callable] = None,
+    cohere_src: str = "auto",
     get_granite_engine: Optional[Callable] = None,
     get_granite2b_engine: Optional[Callable] = None,
     granite2b_src: str = "auto",
@@ -2014,6 +2020,8 @@ def run_srt_job(
             status=heartbeat,
             get_qwen_engine=get_qwen_engine,
             qwen_src=qwen_src,
+            get_cohere_engine=get_cohere_engine,
+            cohere_src=cohere_src,
             get_granite_engine=get_granite_engine,
             get_granite2b_engine=get_granite2b_engine,
             granite2b_src=granite2b_src,
@@ -2051,6 +2059,8 @@ def _run_srt_job_inner(
     status: Optional["SrtHeartbeat"] = None,
     get_qwen_engine: Optional[Callable] = None,
     qwen_src: str = "auto",
+    get_cohere_engine: Optional[Callable] = None,
+    cohere_src: str = "auto",
     get_granite_engine: Optional[Callable] = None,
     get_granite2b_engine: Optional[Callable] = None,
     granite2b_src: str = "auto",
@@ -2089,6 +2099,8 @@ def _run_srt_job_inner(
         family = "canary"
     elif "qwen" in kind:
         family = "qwen"
+    elif "cohere" in kind:
+        family = "cohere"
     # "granite 2b" must be tested before the plain Granite check.
     elif "granite 2b" in kind or "granite2b" in kind:
         family = "granite2b"
@@ -2717,6 +2729,236 @@ def _run_srt_job_inner(
                     f"Granite 2B chunk {index + 1}/{len(spans)} complete",
                 )
 
+        elif family == "cohere":
+            if not callable(get_cohere_engine):
+                raise RuntimeError(
+                    "Cohere Transcribe 2 engine is not configured")
+
+            # Cohere Transcribe 2 is transcription-only: it preserves the
+            # spoken language and cannot translate. Word timestamps come
+            # from the model itself.
+            source_language = (
+                input_language
+                if input_language != "auto"
+                else str(cohere_src or "auto").strip().lower()
+            )
+
+            # The output picker is disabled for this engine, but a stale
+            # config can still carry a different language here. Coerce
+            # instead of failing: transcription output always mirrors the
+            # input.
+            if output_language not in {source_language, "same", "source"}:
+                log("Cohere Transcribe 2 cannot translate; output follows "
+                    "the input "
+                    f"({source_language if source_language != 'auto' else 'auto-detected'})")
+                output_language = source_language
+
+            engine = get_cohere_engine()
+            wait_for_model(engine, "Cohere Transcribe 2")
+
+            checker = getattr(engine, "_check_lang_support", None)
+            supported = getattr(engine, "supported_source_langs", None)
+            if callable(checker) and supported:
+                error = checker(source_language)
+                if error:
+                    raise RuntimeError(str(error))
+
+            eta.key = "cohere:" + _eta_safe_key(
+                getattr(engine, "model_id", ""),
+                "cohere-transcribe-2.0-q8_0",
+            )
+            eta.set_duration(duration)
+
+            device = getattr(engine, "device_info", "unknown")
+            model = getattr(engine, "model_id", "unknown")
+            log(f"Cohere Transcribe 2 model={model}, device={device}, "
+                f"language={source_language} (transcribe)")
+
+            word_method = getattr(engine, "transcribe_file_words", None)
+            segment_method = getattr(
+                engine, "transcribe_file_segments", None)
+            text_method = getattr(engine, "transcribe_file", None)
+            native_error = None
+            primary = (
+                "words" if callable(word_method)
+                else "segments" if callable(segment_method)
+                else "text"
+            )
+
+            status.set_stage("Cohere Transcribe 2 transcribing (full file)")
+            with ProgressPump(
+                prog,
+                0.20,
+                0.64,
+                max(2.0, duration * eta.factor),
+                "Cohere Transcribe 2 transcribing",
+            ):
+                try:
+                    _check_cancel(cancel_event)
+                    if primary == "words":
+                        native, words = word_method(
+                            str(wav_path),
+                            task="transcribe",
+                            source_lang=source_language,
+                        )
+                        segments = _clean_segments(native, duration)
+                        try:
+                            all_words = _validate_file_words(words, duration)
+                        except SubtitleTimingError as exc:
+                            log(f"Native word timestamps rejected: {exc}")
+                            all_words = []
+                    elif primary == "segments":
+                        native = segment_method(
+                            str(wav_path),
+                            task="transcribe",
+                            source_lang=source_language,
+                        )
+                        segments = _clean_segments(native, duration)
+                    elif callable(text_method):
+                        text = _engine_text(text_method(
+                            str(wav_path),
+                            task="transcribe",
+                            source_lang=source_language,
+                        ))
+                        segments = [(0.0, duration, text)] if text else []
+                    else:
+                        raise RuntimeError(
+                            "Cohere Transcribe 2 engine exposes no supported "
+                            "transcription API"
+                        )
+                except InterruptedError:
+                    raise
+                except Exception as exc:
+                    native_error = exc
+                    segments = []
+                    all_words = []
+                    log(f"Full-file transcription failed: {exc}")
+
+                    if primary == "words" and callable(segment_method):
+                        status.set_stage(
+                            "Cohere Transcribe 2 transcribing "
+                            "(segment timing)")
+                        try:
+                            native = segment_method(
+                                str(wav_path),
+                                task="transcribe",
+                                source_lang=source_language,
+                            )
+                            segments = _clean_segments(native, duration)
+                            if segments:
+                                log(
+                                    "Word timestamps unavailable; "
+                                    "using segment timing instead"
+                                )
+                        except InterruptedError:
+                            raise
+                        except Exception as retry_exc:
+                            native_error = retry_exc
+                            segments = []
+                            log(
+                                f"Segment-only retry failed: {retry_exc}"
+                            )
+
+            _check_cancel(cancel_event)
+
+            if not segments:
+                ensure_chunks()
+                if not any(
+                    callable(method)
+                    for method in (word_method, segment_method, text_method)
+                ):
+                    raise RuntimeError(
+                        "Cohere Transcribe 2 has no usable transcription method"
+                    ) from native_error
+
+                log("Using chunk transcription")
+
+                for index, (start, end) in enumerate(spans):
+                    _check_cancel(cancel_event)
+                    status.set_stage(
+                        f"Cohere Transcribe 2 chunk {index + 1}/{len(spans)}")
+                    chunk_path = work_dir / f"cohere_{index:06d}.wav"
+                    first = round(start * sample_rate)
+                    last = min(len(audio), round(end * sample_rate))
+                    actual_start = first / sample_rate
+                    chunk_duration = (last - first) / sample_rate
+
+                    sf.write(
+                        str(chunk_path),
+                        audio[first:last],
+                        sample_rate,
+                        subtype="PCM_16",
+                    )
+
+                    local_segments = []
+                    local_words = []
+
+                    try:
+                        if primary == "words":
+                            native, words = word_method(
+                                str(chunk_path),
+                                task="transcribe",
+                                source_lang=source_language,
+                            )
+                            local_segments = _clean_segments(
+                                native, chunk_duration
+                            )
+                            try:
+                                local_words = _validate_file_words(
+                                    words, chunk_duration
+                                )
+                            except SubtitleTimingError as exc:
+                                log(
+                                    f"Chunk {index + 1} word timing rejected: "
+                                    f"{exc}"
+                                )
+                        elif callable(segment_method):
+                            native = segment_method(
+                                str(chunk_path),
+                                task="transcribe",
+                                source_lang=source_language,
+                            )
+                            local_segments = _clean_segments(
+                                native, chunk_duration
+                            )
+                        else:
+                            text = _engine_text(
+                                text_method(
+                                    str(chunk_path),
+                                    task="transcribe",
+                                    source_lang=source_language,
+                                )
+                            )
+                            if text:
+                                local_segments = [
+                                    (0.0, chunk_duration, text)
+                                ]
+
+                        segments.extend(
+                            (
+                                actual_start + local_start,
+                                actual_start + local_end,
+                                text,
+                            )
+                            for local_start, local_end, text in local_segments
+                        )
+                        all_words.extend(
+                            (
+                                actual_start + local_start,
+                                actual_start + local_end,
+                                text,
+                            )
+                            for local_start, local_end, text in local_words
+                        )
+                    finally:
+                        chunk_path.unlink(missing_ok=True)
+
+                    prog(
+                        0.20 + 0.64 * (index + 1) / len(spans),
+                        f"Cohere Transcribe 2 chunk {index + 1}/{len(spans)} "
+                        "complete",
+                    )
+
         elif family in ("qwen", "granite"):
             _label = "Granite" if family == "granite" else "Qwen3-ASR"
             if family == "granite":
@@ -2887,6 +3129,8 @@ def _run_srt_job_inner(
                 alignment_language = "en"
             elif family == "canary" and task == "translate":
                 alignment_language = output_language
+            elif family == "cohere":
+                alignment_language = source_language
             else:
                 alignment_language = input_language
 

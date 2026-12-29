@@ -58,7 +58,7 @@ try:
     )
 except Exception:  # pragma: no cover - fallback if core/ is missing
     import json as _json
-    APP_VERSION = "1.6.3"
+    APP_VERSION = "1.7"
     CONFIG_PATH = os.path.join(os.path.dirname(__file__), "moonshine_config.json")
     NOTES_AUDIO_DIR = os.path.join(os.path.dirname(__file__), "notes_audio")
     _CONFIG_LOCK = threading.RLock()
@@ -74,6 +74,8 @@ except Exception:  # pragma: no cover - fallback if core/ is missing
         "whisper_src_lang": "auto",
         "qwen_model": "qwen3-asr-1.7b-q8_0",
         "qwen_src_lang": "auto",
+        "cohere_model": "cohere-transcribe-2.0-q8_0",
+        "cohere_src_lang": "auto",
         "granite_model": "granite-5.0-470m-q8_0",
         "granite2b_model": "granite-speech-5.0-2b",
         "granite2b_src_lang": "auto",
@@ -174,7 +176,7 @@ class MoonshineSTTApp:
         if self.config.get("engine") in ("Whisper Turbo v3", "Whisper Large v3"):
             self.config["engine"] = "Whisper"
             needs_save = True
-        if self.config.get("engine") not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+        if self.config.get("engine") not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Cohere Transcribe 2", "Granite", "Granite 2B"):
             self.config["engine"] = "Moonshine v2"
             needs_save = True
         if self.config.get("canary_task") not in ("transcribe", "translate"):
@@ -226,6 +228,20 @@ class MoonshineSTTApp:
             needs_save = True
         if self.config.get("qwen_model") not in _qmodels:
             self.config["qwen_model"] = "qwen3-asr-1.7b-q8_0"
+            needs_save = True
+        try:
+            from cohere_engine import COHERE_LANGUAGES, COHERE_MODEL_FILES
+            _clangs = tuple(COHERE_LANGUAGES)
+            _cmodels = tuple(COHERE_MODEL_FILES)
+        except Exception:
+            _clangs = ("auto", "en", "fr", "de", "it", "es", "pt", "el",
+                       "nl", "pl", "zh", "ja", "ko", "vi", "ar")
+            _cmodels = ("cohere-transcribe-2.0-q8_0",)
+        if self.config.get("cohere_src_lang") not in _clangs:
+            self.config["cohere_src_lang"] = "auto"
+            needs_save = True
+        if self.config.get("cohere_model") not in _cmodels:
+            self.config["cohere_model"] = "cohere-transcribe-2.0-q8_0"
             needs_save = True
         try:
             from granite_engine import GRANITE_MODEL_FILES as _gfiles
@@ -383,17 +399,21 @@ class MoonshineSTTApp:
         self.canary_engine = None
         self.whisper_engine = None
         self.qwen_engine = None
+        self.cohere_engine = None
         self.granite_engine = None
         self.granite2b_engine = None
         self._tab_sel = {}
         self._shared_sel = {"kind": "Moonshine v2", "arch": 5, "wmodel": "large-v3"}
         self._tab_cache = {
             "srt": {"canary": None, "whisper": None, "qwen": None,
-                    "granite": None, "granite2b": None, "wmodel": None},
+                    "cohere": None, "granite": None, "granite2b": None,
+                    "wmodel": None},
             "note": {"canary": None, "whisper": None, "qwen": None,
-                     "granite": None, "granite2b": None, "wmodel": None},
+                     "cohere": None, "granite": None, "granite2b": None,
+                     "wmodel": None},
             "import": {"canary": None, "whisper": None, "qwen": None,
-                       "granite": None, "granite2b": None, "wmodel": None},
+                       "cohere": None, "granite": None, "granite2b": None,
+                       "wmodel": None},
         }
         self._note_engine_obj = None
         try:
@@ -406,6 +426,8 @@ class MoonshineSTTApp:
             self.engine = self._get_whisper_engine()
         elif self.config.get("engine") == "Qwen3-ASR":
             self.engine = self._get_qwen_engine()
+        elif self.config.get("engine") == "Cohere Transcribe 2":
+            self.engine = self._get_cohere_engine()
         elif self.config.get("engine") == "Granite":
             self.engine = self._get_granite_engine()
         elif self.config.get("engine") == "Granite 2B":
@@ -778,6 +800,18 @@ class MoonshineSTTApp:
         except Exception:
             return None
 
+    def _tab_cohere(self, tab):
+        """Dedicated tab instance for jobs (see _tab_canary)."""
+        try:
+            if tab == "live":
+                return self._get_cohere_engine(False)
+            sel = self.tab_selection(tab)
+            if sel["kind"] != "Cohere Transcribe 2":
+                return None
+            return self._tab_heavy(tab, "Cohere Transcribe 2", sel["wmodel"])
+        except Exception:
+            return None
+
     def _save_srt_opts(self, opts):
         try:
             with _CONFIG_LOCK:
@@ -924,6 +958,48 @@ class MoonshineSTTApp:
         self._apply_dictionary(self.qwen_engine)
         return self.qwen_engine
 
+    def _get_cohere_engine(self, apply_live_options: bool = True):
+        if self.cohere_engine is None:
+            with self._eng_lock:
+                if self.cohere_engine is None:
+                    try:
+                        from cohere_engine import CohereEngine
+                        self.cohere_engine = CohereEngine(
+                            task="transcribe",
+                            source_lang=self.config.get("cohere_src_lang", "auto"),
+                            target_lang="en",
+                            model_id=self.config.get("cohere_model",
+                                                     "cohere-transcribe-2.0-q8_0"),
+                            device=self.config.get("compute", "auto"),
+                            on_ready=self._model_ready,
+                        )
+                    except Exception as e:
+                        print(f"Cohere Transcribe 2 engine failed to create: {e}")
+                        import traceback; traceback.print_exc()
+
+                        try:
+                            self._gui_queue.put(
+                                ("status", ("Cohere Transcribe 2 unavailable - using Moonshine",
+                                            WARNING)))
+                        except Exception:
+                            pass
+                        return self.moonshine_engine
+        if apply_live_options:
+            try:
+                self.cohere_engine.switch_options(
+                    source_lang=self.config.get("cohere_src_lang"),
+                )
+            except Exception:
+                pass
+            try:
+                _dev = self.config.get("compute", "auto")
+                if (_dev in ("auto", "cpu", "cuda", "gpu") and self.cohere_engine is not None
+                        and getattr(self.cohere_engine, "device", "auto") != _dev):
+                    self.cohere_engine.device = _dev
+            except Exception:
+                pass
+        return self.cohere_engine
+
     def _get_granite_engine(self, apply_live_options: bool = True):
         if self.granite_engine is None:
             with self._eng_lock:
@@ -1025,11 +1101,19 @@ class MoonshineSTTApp:
 
     TAB_IDS = ("live", "srt", "note", "import")
     ENGINE_KINDS = ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR",
-                    "Granite", "Granite 2B")
+                    "Cohere Transcribe 2", "Granite", "Granite 2B")
     _WHISPER_IDS = ("tiny", "base", "small", "medium", "large",
                     "large-v1", "large-v2", "large-v3", "large-v3-turbo")
     _QWEN_IDS = ("qwen3-asr-1.7b-q8_0", "qwen3-asr-1.7b-q6_k",
                  "qwen3-asr-1.7b-q5_k_m", "qwen3-asr-1.7b-q4_k_m")
+    _COHERE_IDS = ("cohere-transcribe-2.0-q8_0",
+                   "cohere-transcribe-2.0-q6_k",
+                   "cohere-transcribe-2.0-q5_k_m",
+                   "cohere-transcribe-2.0-q4_k_m",
+                   "cohere-transcribe-2.0-nano-q8_0",
+                   "cohere-transcribe-2.0-nano-q6_k",
+                   "cohere-transcribe-2.0-nano-q5_k_m",
+                   "cohere-transcribe-2.0-nano-q4_k_m")
     _GRANITE_IDS = ("granite-5.0-470m-q8_0", "granite-5.0-470m-q6_k",
                     "granite-5.0-470m-q5_k_m", "granite-5.0-470m-q4_k_m")
     _GRANITE2B_IDS = ("granite-speech-5.0-2b",
@@ -1040,8 +1124,8 @@ class MoonshineSTTApp:
 
 
     _ENGINE_RAM_MB = {"Moonshine v2": 300, "Canary-1B": 5500,
-                      "Qwen3-ASR": 2800, "Granite": 700,
-                      "Granite 2B": 6400}
+                      "Qwen3-ASR": 2800, "Cohere Transcribe 2": 3200,
+                      "Granite": 700, "Granite 2B": 6400}
     _WHISPER_RAM_MB = {"tiny": 900, "base": 950, "small": 1250,
                        "medium": 1900, "large": 3400, "large-v1": 3400,
                        "large-v2": 3400, "large-v3": 3400,
@@ -1054,6 +1138,7 @@ class MoonshineSTTApp:
             "Canary-1B": "canary",
             "Whisper": "whisper",
             "Qwen3-ASR": "qwen",
+            "Cohere Transcribe 2": "cohere",
             "Granite": "granite",
             "Granite 2B": "granite2b",
         }.get(str(kind or ""))
@@ -1079,6 +1164,9 @@ class MoonshineSTTApp:
         if k == "Qwen3-ASR":
             if w not in MoonshineSTTApp._QWEN_IDS:
                 w = "qwen3-asr-1.7b-q8_0"
+        elif k == "Cohere Transcribe 2":
+            if w not in MoonshineSTTApp._COHERE_IDS:
+                w = "cohere-transcribe-2.0-q8_0"
         elif k == "Granite":
             if w not in MoonshineSTTApp._GRANITE_IDS:
                 w = "granite-5.0-470m-q8_0"
@@ -1111,6 +1199,14 @@ class MoonshineSTTApp:
                         wmodel or "qwen3-asr-1.7b-q8_0"))
                 except Exception:
                     return 2800
+            if kind == "Cohere Transcribe 2":
+                try:
+                    import cohere_engine
+
+                    return int(cohere_engine._resident_model_mb(
+                        wmodel or "cohere-transcribe-2.0-q8_0"))
+                except Exception:
+                    return 3200
             if kind == "Granite":
                 try:
                     import granite_engine
@@ -1207,9 +1303,15 @@ class MoonshineSTTApp:
         self._shared_sel = {"kind": shared["kind"], "arch": shared["arch"],
                             "wmodel": shared["wmodel"]}
         self._tab_cache = {
-            "srt": {"canary": None, "whisper": None, "wmodel": None},
-            "note": {"canary": None, "whisper": None, "wmodel": None},
-            "import": {"canary": None, "whisper": None, "wmodel": None},
+            "srt": {"canary": None, "whisper": None, "qwen": None,
+                    "cohere": None, "granite": None, "granite2b": None,
+                    "wmodel": None},
+            "note": {"canary": None, "whisper": None, "qwen": None,
+                     "cohere": None, "granite": None, "granite2b": None,
+                     "wmodel": None},
+            "import": {"canary": None, "whisper": None, "qwen": None,
+                       "cohere": None, "granite": None, "granite2b": None,
+                       "wmodel": None},
         }
         self._note_engine_obj = None
         try:
@@ -1237,9 +1339,19 @@ class MoonshineSTTApp:
         the registry. Never raises."""
         try:
             if tab == "live":
-                return self._norm_tab_sel(self.config.get("engine", "Moonshine v2"),
+                kind = self.config.get("engine", "Moonshine v2")
+                wmodel = self.config.get("whisper_model", "large-v3")
+                if kind == "Qwen3-ASR":
+                    wmodel = self.config.get("qwen_model", wmodel)
+                elif kind == "Cohere Transcribe 2":
+                    wmodel = self.config.get("cohere_model", wmodel)
+                elif kind == "Granite":
+                    wmodel = self.config.get("granite_model", wmodel)
+                elif kind == "Granite 2B":
+                    wmodel = self.config.get("granite2b_model", wmodel)
+                return self._norm_tab_sel(kind,
                                           self.config.get("model_arch", 5),
-                                          self.config.get("whisper_model", "large-v3"))
+                                          wmodel)
             node = (self._tab_sel or {}).get(tab) or {}
             return self._norm_tab_sel(node.get("kind"), node.get("arch"),
                                       node.get("wmodel"))
@@ -1362,6 +1474,8 @@ class MoonshineSTTApp:
                 return f"Whisper {sel['wmodel']}"
             if k == "Qwen3-ASR":
                 return f"Qwen3-ASR {sel['wmodel']}"
+            if k == "Cohere Transcribe 2":
+                return f"Cohere Transcribe 2 {sel['wmodel']}"
             if k == "Granite":
                 return f"Granite {sel['wmodel']}"
             if k == "Granite 2B":
@@ -1387,6 +1501,7 @@ class MoonshineSTTApp:
                       getattr(self, "canary_engine", None),
                       getattr(self, "whisper_engine", None),
                       getattr(self, "qwen_engine", None),
+                      getattr(self, "cohere_engine", None),
                       getattr(self, "granite_engine", None),
                       getattr(self, "granite2b_engine", None)):
                 try:
@@ -1514,6 +1629,7 @@ class MoonshineSTTApp:
                 want_wmid = str(wmid)
                 if want_wmid not in self._WHISPER_IDS \
                         and want_wmid not in self._QWEN_IDS \
+                        and want_wmid not in self._COHERE_IDS \
                         and want_wmid not in self._GRANITE_IDS \
                         and want_wmid not in self._GRANITE2B_IDS:
                     return {"action": "revert", "reason": "bad model"}
@@ -1559,6 +1675,9 @@ class MoonshineSTTApp:
                     what = f"Canary-1B (~{ram / 1000:.1f} GB extra RAM)"
                 elif want_kind == "Qwen3-ASR":
                     what = f"Qwen3-ASR {want_wmid} (~{ram / 1000:.1f} GB extra RAM)"
+                elif want_kind == "Cohere Transcribe 2":
+                    what = (f"Cohere Transcribe 2 {want_wmid} "
+                            f"(~{ram / 1000:.1f} GB extra RAM)")
                 elif want_kind == "Granite":
                     what = f"Granite {want_wmid} (~{ram} MB extra RAM)"
                 elif want_kind == "Granite 2B":
@@ -1584,8 +1703,8 @@ class MoonshineSTTApp:
         try:
             cache = (self._tab_cache or {}).get(tab) or {}
             return any(bool(getattr(cache.get(s), "_loading", False))
-                       for s in ("canary", "whisper", "qwen", "granite",
-                                 "granite2b"))
+                       for s in ("canary", "whisper", "qwen", "cohere",
+                                 "granite", "granite2b"))
         except Exception:
             return False
 
@@ -1599,7 +1718,7 @@ class MoonshineSTTApp:
             cache = (self._tab_cache or {}).get(tab)
             if not isinstance(cache, dict):
                 return 0
-            for slot in ("canary", "whisper", "qwen", "granite",
+            for slot in ("canary", "whisper", "qwen", "cohere", "granite",
                          "granite2b"):
                 try:
                     eng = cache.get(slot)
@@ -1619,8 +1738,8 @@ class MoonshineSTTApp:
                     pass
             try:
                 if not any(cache.get(s) is not None
-                           for s in ("canary", "whisper", "qwen", "granite",
-                                     "granite2b")):
+                           for s in ("canary", "whisper", "qwen", "cohere",
+                                     "granite", "granite2b")):
                     cache["wmodel"] = None
             except Exception:
                 pass
@@ -1660,6 +1779,7 @@ class MoonshineSTTApp:
                             ("whisper", getattr(self, "whisper_engine", None)),
                             ("canary", getattr(self, "canary_engine", None)),
                             ("qwen", getattr(self, "qwen_engine", None)),
+                            ("cohere", getattr(self, "cohere_engine", None)),
                             ("granite", getattr(self, "granite_engine", None)),
                             ("granite2b", getattr(self, "granite2b_engine", None)),
                         )
@@ -1669,6 +1789,7 @@ class MoonshineSTTApp:
                             ("whisper", cache.get("whisper")),
                             ("canary", cache.get("canary")),
                             ("qwen", cache.get("qwen")),
+                            ("cohere", cache.get("cohere")),
                             ("granite", cache.get("granite")),
                             ("granite2b", cache.get("granite2b")),
                         )
@@ -1690,6 +1811,14 @@ class MoonshineSTTApp:
                                 ram = self._engine_ram_mb("Qwen3-ASR", None, mid)
                                 desc = (f"Live Qwen3-ASR {mid}" if tab == "live"
                                         else f"{tab} Qwen3-ASR {mid}")
+                            elif slot == "cohere":
+                                mid = str(getattr(eng, "model_id", "")
+                                          or "cohere-transcribe-2.0-q8_0")
+                                ram = self._engine_ram_mb(
+                                    "Cohere Transcribe 2", None, mid)
+                                desc = (f"Live Cohere Transcribe 2 {mid}"
+                                        if tab == "live"
+                                        else f"{tab} Cohere Transcribe 2 {mid}")
                             elif slot == "granite":
                                 mid = str(getattr(eng, "model_id", "")
                                           or "granite-5.0-470m-q8_0")
@@ -1737,6 +1866,7 @@ class MoonshineSTTApp:
                     ("whisper_engine", "Whisper"),
                     ("canary_engine", "Canary-1B"),
                     ("qwen_engine", "Qwen3-ASR"),
+                    ("cohere_engine", "Cohere Transcribe 2"),
                     ("granite_engine", "Granite"),
                     ("granite2b_engine", "Granite 2B"),
                 )
@@ -1762,8 +1892,8 @@ class MoonshineSTTApp:
             else:
                 try:
                     cache = (self._tab_cache or {}).get(tab) or {}
-                    for slot in ("whisper", "canary", "qwen", "granite",
-                                 "granite2b"):
+                    for slot in ("whisper", "canary", "qwen", "cohere",
+                                 "granite", "granite2b"):
                         try:
                             eng = cache.get(slot)
                             if id(eng) in skip_ids:
@@ -1782,6 +1912,12 @@ class MoonshineSTTApp:
                                           or "qwen3-asr-1.7b-q8_0")
                                 freed += self._engine_ram_mb("Qwen3-ASR", None,
                                                              mid)
+                            elif slot == "cohere":
+                                mid = str(getattr(eng, "model_id", "")
+                                          or cache.get("wmodel")
+                                          or "cohere-transcribe-2.0-q8_0")
+                                freed += self._engine_ram_mb(
+                                    "Cohere Transcribe 2", None, mid)
                             elif slot == "granite":
                                 mid = str(getattr(eng, "model_id", "")
                                           or cache.get("wmodel")
@@ -1922,6 +2058,17 @@ class MoonshineSTTApp:
                     device=self.config.get("compute", "auto"),
                     on_ready=None,
                 )
+            if kind == "Cohere Transcribe 2":
+                from cohere_engine import CohereEngine
+                return CohereEngine(
+                    task="transcribe",
+                    source_lang=self.config.get("cohere_src_lang", "auto"),
+                    target_lang="en",
+                    model_id=wmid or self.config.get("cohere_model",
+                                                     "cohere-transcribe-2.0-q8_0"),
+                    device=self.config.get("compute", "auto"),
+                    on_ready=None,
+                )
             if kind == "Granite":
                 from granite_engine import GraniteEngine
                 return GraniteEngine(
@@ -1991,6 +2138,8 @@ class MoonshineSTTApp:
                 slot = "whisper"
             elif kind == "Qwen3-ASR":
                 slot = "qwen"
+            elif kind == "Cohere Transcribe 2":
+                slot = "cohere"
             elif kind == "Granite":
                 slot = "granite"
             elif kind == "Granite 2B":
@@ -2014,15 +2163,17 @@ class MoonshineSTTApp:
                     eng = self._make_engine(kind, wmid=wmid)
                     try:
                         cache[slot] = eng
-                        if slot in ("qwen", "granite", "granite2b"):
+                        if slot in ("qwen", "cohere", "granite", "granite2b"):
                             cache["wmodel"] = wmid
                     except Exception:
                         pass
-                elif slot in ("qwen", "granite", "granite2b"):
+                elif slot in ("qwen", "cohere", "granite", "granite2b"):
 
                     try:
                         _cfg_key, _cfg_default = {
                             "qwen": ("qwen_model", "qwen3-asr-1.7b-q8_0"),
+                            "cohere": ("cohere_model",
+                                       "cohere-transcribe-2.0-q8_0"),
                             "granite": ("granite_model",
                                         "granite-5.0-470m-q8_0"),
                             "granite2b": ("granite2b_model",
@@ -2100,6 +2251,8 @@ class MoonshineSTTApp:
                             self.config["whisper_model"] = str(wmid)
                         elif kind == "Qwen3-ASR":
                             self.config["qwen_model"] = str(wmid)
+                        elif kind == "Cohere Transcribe 2":
+                            self.config["cohere_model"] = str(wmid)
                         elif kind == "Granite":
                             self.config["granite_model"] = str(wmid)
                         elif kind == "Granite 2B":
@@ -2163,7 +2316,9 @@ class MoonshineSTTApp:
 
             try:
                 if tab in ("live", "note") and kind in ("Canary-1B", "Whisper",
-                                                        "Qwen3-ASR", "Granite",
+                                                        "Qwen3-ASR",
+                                                        "Cohere Transcribe 2",
+                                                        "Granite",
                                                         "Granite 2B"):
                     if tab == "live":
                         pass
@@ -2171,6 +2326,7 @@ class MoonshineSTTApp:
                         eng = self._tab_heavy(tab, kind, wmid)
                         try:
                             if eng is not None and kind in ("Whisper", "Qwen3-ASR",
+                                                            "Cohere Transcribe 2",
                                                             "Granite",
                                                             "Granite 2B"):
                                 if not self._whisper_cache_ok(eng, wmid):
@@ -2211,6 +2367,12 @@ class MoonshineSTTApp:
                 label = "Canary-1B"
             elif slot == "qwen":
                 label = f"Qwen3-ASR {sel['wmodel']}"
+            elif slot == "cohere":
+                label = f"Cohere Transcribe 2 {sel['wmodel']}"
+            elif slot == "granite":
+                label = f"Granite {sel['wmodel']}"
+            elif slot == "granite2b":
+                label = f"Granite 2B {sel['wmodel']}"
             else:
                 label = f"Whisper {sel['wmodel']}"
             if slot == "whisper":
@@ -2230,7 +2392,7 @@ class MoonshineSTTApp:
                 eng = cache.get(slot)
                 cached_model = cache.get("wmodel")
             matches = eng is not None
-            if matches and slot in ("whisper", "qwen"):
+            if matches and slot in ("whisper", "qwen", "cohere"):
                 model_id = getattr(eng, "model_id", None) or cached_model
                 matches = str(model_id or "") == str(sel["wmodel"])
             if matches:
@@ -2275,6 +2437,8 @@ class MoonshineSTTApp:
                 what = "Canary-1B"
             elif sel["kind"] == "Qwen3-ASR":
                 what = f"Qwen3-ASR {sel['wmodel']}"
+            elif sel["kind"] == "Cohere Transcribe 2":
+                what = f"Cohere Transcribe 2 {sel['wmodel']}"
             elif sel["kind"] == "Granite":
                 what = f"Granite {sel['wmodel']}"
             elif sel["kind"] == "Granite 2B":
@@ -2329,7 +2493,7 @@ class MoonshineSTTApp:
             ok = False
             try:
                 if eng is not None and eng.is_ready:
-                    if slot in ("whisper", "qwen", "granite2b"):
+                    if slot in ("whisper", "qwen", "cohere", "granite2b"):
                         ok = self._whisper_cache_ok(eng, sel["wmodel"])
                     else:
                         ok = True
@@ -2355,6 +2519,8 @@ class MoonshineSTTApp:
                     what = "Canary-1B"
                 elif kind == "Qwen3-ASR":
                     what = f"Qwen3-ASR {sel['wmodel']}"
+                elif kind == "Cohere Transcribe 2":
+                    what = f"Cohere Transcribe 2 {sel['wmodel']}"
                 elif kind == "Granite":
                     what = f"Granite {sel['wmodel']}"
                 elif kind == "Granite 2B":
@@ -2406,7 +2572,8 @@ class MoonshineSTTApp:
             eng = self._tab_heavy("note", kind, wmid)
             if eng is None:
                 return
-            if kind in ("Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+            if kind in ("Whisper", "Qwen3-ASR", "Cohere Transcribe 2",
+                        "Granite", "Granite 2B"):
                 if self._whisper_cache_ok(eng, wmid):
                     if (not bool(getattr(eng, "is_ready", False))
                             and not bool(getattr(eng, "_loading", False))):
@@ -2462,7 +2629,7 @@ class MoonshineSTTApp:
                 eng = None
             if eng is None:
                 return False, "Note engine could not be created."
-            if slot in ("whisper", "qwen"):
+            if slot in ("whisper", "qwen", "cohere"):
                 try:
                     if not self._whisper_cache_ok(eng, sel["wmodel"]):
                         err = getattr(eng, "_last_error", None)
@@ -2559,7 +2726,7 @@ class MoonshineSTTApp:
             try:
                 cache = (self._tab_cache or {}).get(tab) or {}
                 if any(bool(getattr(cache.get(slot), "_loading", False))
-                       for slot in ("canary", "whisper", "qwen")):
+                       for slot in ("canary", "whisper", "qwen", "cohere")):
                     return
             except Exception:
                 pass
@@ -2774,6 +2941,12 @@ class MoonshineSTTApp:
             except Exception:
                 pass
             target = self.qwen_engine
+        elif active == "Cohere Transcribe 2" and self.cohere_engine is not None:
+            try:
+                self.cohere_engine.device = code
+            except Exception:
+                pass
+            target = self.cohere_engine
         elif active == "Granite" and self.granite_engine is not None:
             try:
                 self.granite_engine.device = code
@@ -2919,6 +3092,22 @@ class MoonshineSTTApp:
                     except Exception:
                         return ""
                 return _fnq
+            if eng == "Cohere Transcribe 2":
+                from cohere_engine import (COHERE_MODEL_CHOICES,
+                                           cohere_downloaded_map)
+                try:
+                    dl = cohere_downloaded_map()
+                except Exception:
+                    dl = {}
+                def _fnc(base_label, _table=COHERE_MODEL_CHOICES, _dl=dl):
+                    try:
+                        mid = _table.get(base_label)
+                        if not mid:
+                            return ""
+                        return "✔" if _dl.get(mid) else "✗"
+                    except Exception:
+                        return ""
+                return _fnc
             if eng == "Granite":
                 from granite_engine import (GRANITE_MODEL_CHOICES,
                                             granite_downloaded_map)
@@ -3018,6 +3207,15 @@ class MoonshineSTTApp:
                     self.config.get("qwen_model", QWEN_DEFAULT_MODEL),
                     QWEN_MODEL_CHOICES_REV[QWEN_DEFAULT_MODEL])
                 self.gui.set_model_options(list(QWEN_MODEL_CHOICES.keys()),
+                                           cur, self._on_model_changed, fn)
+            elif eng == "Cohere Transcribe 2":
+                from cohere_engine import (COHERE_MODEL_CHOICES,
+                                           COHERE_MODEL_CHOICES_REV,
+                                           COHERE_DEFAULT_MODEL)
+                cur = COHERE_MODEL_CHOICES_REV.get(
+                    self.config.get("cohere_model", COHERE_DEFAULT_MODEL),
+                    COHERE_MODEL_CHOICES_REV[COHERE_DEFAULT_MODEL])
+                self.gui.set_model_options(list(COHERE_MODEL_CHOICES.keys()),
                                            cur, self._on_model_changed, fn)
             elif eng == "Granite":
                 from granite_engine import (GRANITE_MODEL_CHOICES,
@@ -3254,6 +3452,28 @@ class MoonshineSTTApp:
         except Exception:
             pass
         try:
+            from cohere_engine import (cohere_cache_info,
+                                       cohere_downloaded_map,
+                                       COHERE_MODEL_CHOICES_REV)
+            cinfo = cohere_cache_info()
+            cdl = cohere_downloaded_map()
+            cmid = self.config.get("cohere_model",
+                                   "cohere-transcribe-2.0-q8_0")
+            for cid, csize in cinfo.items():
+                downloaded = bool(cdl.get(cid))
+                if downloaded:
+                    total += int(csize)
+                items.append({
+                    "engine": "Cohere Transcribe 2", "kind": "cohere",
+                    "id": cid,
+                    "label": COHERE_MODEL_CHOICES_REV.get(cid, cid),
+                    "size": int(csize) if downloaded else None,
+                    "downloaded": downloaded,
+                    "in_use": active == "Cohere Transcribe 2" and cmid == cid,
+                })
+        except Exception:
+            pass
+        try:
             from granite_engine import (granite_cache_info,
                                         granite_downloaded_map,
                                         GRANITE_MODEL_CHOICES_REV)
@@ -3377,6 +3597,24 @@ class MoonshineSTTApp:
                     except Exception:
                         pass
                 return False
+            if kind == "cohere":
+                try:
+                    if (self.config.get("engine") == "Cohere Transcribe 2"
+                            and str(self.config.get("cohere_model",
+                                                    "cohere-transcribe-2.0-q8_0"))
+                            == str(ident)):
+                        return True
+                except Exception:
+                    pass
+                for t in ("srt", "note", "import"):
+                    try:
+                        sel = self.tab_selection(t)
+                        if sel.get("kind") == "Cohere Transcribe 2" \
+                                and str(sel.get("wmodel", "")) == str(ident):
+                            return True
+                    except Exception:
+                        pass
+                return False
             if kind == "granite":
                 try:
                     if (self.config.get("engine") == "Granite"
@@ -3455,6 +3693,12 @@ class MoonshineSTTApp:
                     return False, "Switch to another model first."
                 from qwen_engine import delete_qwen_model
                 freed = delete_qwen_model(ident)
+            elif kind == "cohere":
+                if (self.config.get("engine") == "Cohere Transcribe 2"
+                        and self.config.get("cohere_model") == ident):
+                    return False, "Switch to another model first."
+                from cohere_engine import delete_cohere_model
+                freed = delete_cohere_model(ident)
             elif kind == "granite":
                 if (self.config.get("engine") == "Granite"
                         and self.config.get("granite_model") == ident):
@@ -3521,6 +3765,9 @@ class MoonshineSTTApp:
             return
         if self.config.get("engine") == "Qwen3-ASR":
             self._on_qwen_model_changed(display_label)
+            return
+        if self.config.get("engine") == "Cohere Transcribe 2":
+            self._on_cohere_model_changed(display_label)
             return
         if self.config.get("engine") == "Granite":
             self._on_granite_model_changed(display_label)
@@ -3773,6 +4020,81 @@ class MoonshineSTTApp:
                     self.gui.set_status(f"Model error: {e}", DANGER)
             except Exception:
                 pass
+    def _on_cohere_model_changed(self, display_label: str):
+        """Live tab model pick while Cohere Transcribe 2 is the active engine."""
+        try:
+            from cohere_engine import COHERE_MODEL_CHOICES
+        except Exception:
+            return
+        new_id = COHERE_MODEL_CHOICES.get(display_label)
+        if not new_id:
+            return
+        old_id = self.config.get("cohere_model", "cohere-transcribe-2.0-q8_0")
+        if new_id == old_id:
+            return
+        if self._srt_busy:
+            self._log("Stop the SRT/burn job before switching Cohere Transcribe 2 model")
+            try:
+                self._refresh_model_row()
+            except Exception:
+                pass
+            return
+        try:
+            if not self._live_engine_pick("Cohere Transcribe 2", None, new_id):
+                return
+        except Exception:
+            pass
+        self.config["cohere_model"] = new_id
+        save_local_config(self.config)
+        self._log(f"Cohere Transcribe 2 model -> {display_label} ({new_id}), reloading...")
+        if self.gui:
+            self.gui.set_model_status(f"Switching to {display_label}...",
+                                      WARNING)
+            try:
+                self.gui.record_btn.configure(state="disabled")
+            except Exception:
+                pass
+
+        def _cohere_switched(success, err):
+            self._model_switching = False
+
+            def _ui():
+                try:
+                    self.gui.record_btn.configure(state="normal")
+                except Exception:
+                    pass
+                if success:
+                    self.gui.set_status(
+                        f"Ready \u2022 Cohere Transcribe 2 {new_id}", SUCCESS)
+                else:
+                    self.gui.set_status(f"Model error: {err}", DANGER)
+
+            if self.gui:
+                try:
+                    self.gui.after(0, _ui)
+                except Exception:
+                    pass
+
+        eng = self._get_cohere_engine()
+        try:
+            self._prepare_heavy_load(except_tabs=("live",))
+        except Exception:
+            pass
+        try:
+            self._model_switching = True
+            eng.switch_model(new_id, on_ready=_cohere_switched)
+        except AttributeError:
+            self._model_switching = False
+            _cohere_switched(False, "engine unavailable")
+        except Exception as e:
+            self._model_switching = False
+            try:
+                if self.gui:
+                    self.gui.record_btn.configure(state="normal")
+                    self.gui.set_status(f"Model error: {e}", DANGER)
+            except Exception:
+                pass
+
     def _on_granite_model_changed(self, display_label: str):
         """Live tab model pick while Granite is the active engine."""
         try:
@@ -4118,6 +4440,28 @@ class MoonshineSTTApp:
                         self.gui.after(0, lambda: self.gui.record_btn.configure(state="normal"))
                     except Exception:
                         pass
+        elif display_label == "Cohere Transcribe 2":
+            new_engine = self._get_cohere_engine()
+            self.engine = new_engine
+            if self.gui:
+                self.gui.set_status("Loading Cohere Transcribe 2...", WARNING)
+                try:
+                    self.gui.record_btn.configure(state="disabled")
+                except Exception:
+                    pass
+            try:
+                self._prepare_heavy_load(except_tabs=("live",))
+            except Exception:
+                pass
+            if not new_engine.is_ready:
+                new_engine.load()
+            else:
+                if self.gui:
+                    try:
+                        self.gui.after(0, lambda e=new_engine: self.gui.set_status(f"Ready \u2022 Cohere Transcribe 2 ({e.model_id})", SUCCESS))
+                        self.gui.after(0, lambda: self.gui.record_btn.configure(state="normal"))
+                    except Exception:
+                        pass
         elif display_label == "Granite":
             new_engine = self._get_granite_engine()
             self.engine = new_engine
@@ -4177,6 +4521,7 @@ class MoonshineSTTApp:
             _new_live_obj = self.engine
             if _old_live_obj is not None and _old_live_obj is not _new_live_obj \
                     and _old_kind in ("Canary-1B", "Whisper", "Qwen3-ASR",
+                                      "Cohere Transcribe 2",
                                       "Granite", "Granite 2B"):
                 try:
                     if bool(getattr(_old_live_obj, "_loading", False)):
@@ -4216,7 +4561,7 @@ class MoonshineSTTApp:
                 pass
             active = self.config.get("engine", "Moonshine v2")
             for name in ("canary_engine", "whisper_engine", "qwen_engine",
-                         "granite_engine", "granite2b_engine",
+                         "cohere_engine", "granite_engine", "granite2b_engine",
                          "moonshine_engine"):
                 try:
                     eng = getattr(self, name, None)
@@ -4227,6 +4572,8 @@ class MoonshineSTTApp:
                     if active == "Whisper" and name == "whisper_engine":
                         continue
                     if active == "Qwen3-ASR" and name == "qwen_engine":
+                        continue
+                    if active == "Cohere Transcribe 2" and name == "cohere_engine":
                         continue
                     if active == "Granite" and name == "granite_engine":
                         continue
@@ -4309,6 +4656,29 @@ class MoonshineSTTApp:
                     pass
             self._log(f"Qwen3-ASR src -> {code}")
             return
+        if self.config.get("engine") == "Cohere Transcribe 2":
+            try:
+                from ui.choices import COHERE_LANG_NAMES
+                code = {v: k for k, v in COHERE_LANG_NAMES.items()}.get(
+                    value, code)
+            except Exception:
+                pass
+            try:
+                from cohere_engine import COHERE_LANGUAGES
+                _cl = tuple(COHERE_LANGUAGES)
+            except Exception:
+                _cl = ("auto",)
+            if code not in _cl:
+                code = "auto"
+            self.config["cohere_src_lang"] = code
+            save_local_config(self.config)
+            if self.cohere_engine:
+                try:
+                    self.cohere_engine.switch_options(source_lang=code)
+                except Exception:
+                    pass
+            self._log(f"Cohere Transcribe 2 src -> {code}")
+            return
         if self.config.get("engine") == "Whisper":
             if code not in SRT_LANGS:
                 code = "auto"
@@ -4344,6 +4714,12 @@ class MoonshineSTTApp:
             try:
                 from qwen_engine import QWEN_LANGUAGES
                 langs = tuple(QWEN_LANGUAGES)
+            except Exception:
+                langs = ("auto",)
+        elif _kind == "Cohere Transcribe 2":
+            try:
+                from cohere_engine import COHERE_LANGUAGES
+                langs = tuple(COHERE_LANGUAGES)
             except Exception:
                 langs = ("auto",)
         elif _kind == "Granite":
@@ -4544,6 +4920,12 @@ class MoonshineSTTApp:
                 return tuple(QWEN_LANGUAGES)
             except Exception:
                 return ("auto",)
+        if kind == "Cohere Transcribe 2":
+            try:
+                from cohere_engine import COHERE_LANGUAGES
+                return tuple(COHERE_LANGUAGES)
+            except Exception:
+                return ("auto",)
         if kind == "Granite":
             return ("en",)
         if kind == "Granite 2B":
@@ -4571,7 +4953,8 @@ class MoonshineSTTApp:
         from ui.choices import lang_code_from_display
         code = lang_code_from_display(value, "en")
         try:
-            if self.tab_selection("srt").get("kind") in ("Qwen3-ASR", "Granite"):
+            if self.tab_selection("srt").get("kind") in (
+                    "Qwen3-ASR", "Cohere Transcribe 2", "Granite"):
 
                 code = str(self.config.get("srt_input_lang", "auto")
                            or "auto")
@@ -5216,6 +5599,7 @@ class MoonshineSTTApp:
                     else self.config.get("whisper_task", "translate")),
                 "whisper_src": self.config.get("whisper_src_lang", "auto"),
                 "qwen_src": self.config.get("qwen_src_lang", "auto"),
+                "cohere_src": self.config.get("cohere_src_lang", "auto"),
                 "granite2b_src": self.config.get("granite2b_src_lang", "auto"),
                 "granite2b_task": self.config.get("granite2b_task",
                                                   "transcribe"),
@@ -5233,7 +5617,7 @@ class MoonshineSTTApp:
                 "burn_vbr_kbps": _bkbps,
                 "burn_codec": _bcode,
             }
-            if job["engine_kind"] not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+            if job["engine_kind"] not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Cohere Transcribe 2", "Granite", "Granite 2B"):
                 job["engine_kind"] = "Moonshine v2"
             try:
                 if _st["kind"] == "Whisper":
@@ -5299,6 +5683,8 @@ class MoonshineSTTApp:
                         live_cb=lambda m: self._gui_queue.put(("srt_live", m)),
                         get_qwen_engine=lambda: self._tab_qwen("srt"),
                         qwen_src=job.get("qwen_src", "auto"),
+                        get_cohere_engine=lambda: self._tab_cohere("srt"),
+                        cohere_src=job.get("cohere_src", "auto"),
                         get_granite_engine=lambda: self._tab_granite("srt"),
                         get_granite2b_engine=lambda: self._tab_granite2b("srt"),
                         granite2b_src=job.get("granite2b_src", "auto"),
@@ -5847,6 +6233,7 @@ class MoonshineSTTApp:
                     "whisper_task": self.config.get("whisper_task", "translate"),
                     "whisper_src": self.config.get("whisper_src_lang", "auto"),
                     "qwen_src": self.config.get("qwen_src_lang", "auto"),
+                    "cohere_src": self.config.get("cohere_src_lang", "auto"),
                 "granite2b_src": self.config.get("granite2b_src_lang", "auto"),
                 "granite2b_task": self.config.get("granite2b_task",
                                                   "transcribe"),
@@ -5855,7 +6242,7 @@ class MoonshineSTTApp:
                     "cpu_workers": int(self.config.get("srt_cpu", 0) or 0),
                     "normalize_audio": bool(self.config.get("srt_norm", False)),
                 }
-                if snap["engine_kind"] not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+                if snap["engine_kind"] not in ("Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Cohere Transcribe 2", "Granite", "Granite 2B"):
                     snap["engine_kind"] = "Moonshine v2"
                 ffmpeg = srtmod.get_ffmpeg_exe()
                 if not ffmpeg:
@@ -5910,6 +6297,8 @@ class MoonshineSTTApp:
                         normalize_audio=snap["normalize_audio"],
                         get_qwen_engine=lambda: self._tab_qwen("srt"),
                         qwen_src=snap.get("qwen_src", "auto"),
+                        get_cohere_engine=lambda: self._tab_cohere("srt"),
+                        cohere_src=snap.get("cohere_src", "auto"),
                         get_granite_engine=lambda: self._tab_granite("srt"),
                         get_granite2b_engine=lambda: self._tab_granite2b("srt"),
                         granite2b_src=snap.get("granite2b_src", "auto"),
@@ -6026,9 +6415,10 @@ class MoonshineSTTApp:
 
 
             try:
-                if (type(engine).__name__ in ("QwenEngine", "GraniteEngine")
+                if (type(engine).__name__ in ("QwenEngine", "CohereEngine",
+                                              "GraniteEngine")
                         or self.tab_selection("note").get("kind")
-                        in ("Qwen3-ASR", "Granite")):
+                        in ("Qwen3-ASR", "Cohere Transcribe 2", "Granite")):
                     _nt = "transcribe"
                     _ns = ("en" if type(engine).__name__ == "GraniteEngine"
                            else str(self.config.get("note_whisper_lang",
@@ -6091,15 +6481,15 @@ class MoonshineSTTApp:
 
 
 
-                    if slot in ("whisper", "qwen"):
+                    if slot in ("whisper", "qwen", "cohere"):
                         eng = (self._get_whisper_engine(False)
-                               if slot == "whisper" else cache.get("qwen"))
+                               if slot == "whisper" else cache.get(slot))
                     else:
                         eng = cache.get(slot)
                     ok = False
                     try:
                         if eng is not None and eng.is_ready:
-                            if slot in ("whisper", "qwen"):
+                            if slot in ("whisper", "qwen", "cohere"):
                                 ok = self._whisper_cache_ok(eng, sel["wmodel"])
                             else:
                                 ok = True
@@ -6127,11 +6517,13 @@ class MoonshineSTTApp:
                 what = ("Canary-1B" if kind == "Canary-1B"
                         else (f"Qwen3-ASR {sel['wmodel']}"
                               if kind == "Qwen3-ASR"
-                              else (f"Granite {sel['wmodel']}"
-                                    if kind == "Granite"
-                                    else (f"Whisper {sel['wmodel']}"
-                                          if kind == "Whisper"
-                                          else "Moonshine (shared)"))))
+                              else (f"Cohere Transcribe 2 {sel['wmodel']}"
+                                    if kind == "Cohere Transcribe 2"
+                                    else (f"Granite {sel['wmodel']}"
+                                          if kind == "Granite"
+                                          else (f"Whisper {sel['wmodel']}"
+                                                if kind == "Whisper"
+                                                else "Moonshine (shared)")))))
                 return {"confirm": f"{'; '.join(others)} still active.\n"
                                     f"Transcribe this file with {what} too?\n"
                                     f"Yes = run both engines (~{ram / 1000:.1f} GB "
@@ -6297,7 +6689,8 @@ class MoonshineSTTApp:
         eng = self._tab_heavy("import", kind, sel.get("wmodel"))
         if eng is None:
             raise RuntimeError(f"{kind} engine unavailable")
-        if kind in ("Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+        if kind in ("Whisper", "Qwen3-ASR", "Cohere Transcribe 2",
+                    "Granite", "Granite 2B"):
             want = sel.get("wmodel")
             try:
                 got = str(getattr(eng, "model_id", "") or "")
@@ -6316,6 +6709,8 @@ class MoonshineSTTApp:
             label = "Canary-1B"
         elif kind == "Qwen3-ASR":
             label = f"Qwen3-ASR {sel.get('wmodel', '')}"
+        elif kind == "Cohere Transcribe 2":
+            label = f"Cohere Transcribe 2 {sel.get('wmodel', '')}"
         elif kind == "Granite":
             label = f"Granite {sel.get('wmodel', '')}"
         elif kind == "Granite 2B":
@@ -6334,7 +6729,8 @@ class MoonshineSTTApp:
             waited += 1
             if waited > 1200:
                 raise RuntimeError(f"{label} load timed out")
-        if kind in ("Whisper", "Qwen3-ASR", "Granite", "Granite 2B"):
+        if kind in ("Whisper", "Qwen3-ASR", "Cohere Transcribe 2",
+                    "Granite", "Granite 2B"):
             try:
                 if not self._whisper_cache_ok(eng, sel.get("wmodel")):
                     raise RuntimeError(f"{label} model mismatch - retry")
@@ -6529,27 +6925,33 @@ class MoonshineSTTApp:
                 s = str(t or "").strip()
                 return (not s) or s.startswith(
                     ("[Error:", "[Whisper Error:", "[Canary Error:",
-                     "[Qwen Error:", "[Granite Error:"))
+                     "[Qwen Error:", "[Cohere Error:", "[Granite Error:"))
             except Exception:
                 return True
 
 
-        if kind == "Whisper":
+        if kind in ("Whisper", "Cohere Transcribe 2"):
             try:
                 eff_src = "auto"
                 try:
-
-
-                    eff_src = str(self.config.get("whisper_src_lang",
-                                                  "auto") or "auto")
+                    if kind == "Cohere Transcribe 2":
+                        eff_src = str(self.config.get("cohere_src_lang",
+                                                      "auto") or "auto")
+                    else:
+                        eff_src = str(self.config.get("whisper_src_lang",
+                                                      "auto") or "auto")
                 except Exception:
                     eff_src = "auto"
                 try:
-                    eff_task = str(self.config.get("whisper_task",
-                                                   "translate") or "translate")
+                    if kind == "Cohere Transcribe 2":
+                        eff_task = "transcribe"
+                    else:
+                        eff_task = str(self.config.get("whisper_task",
+                                                       "translate")
+                                       or "translate")
                 except Exception:
                     eff_task = "translate"
-                prog(0.15, "Whisper transcribing (single pass)...")
+                prog(0.15, f"{kind} transcribing (single pass)...")
                 fn = getattr(eng, "transcribe_file_segments", None)
                 if cancel_event.is_set():
                     raise InterruptedError("cancelled")
@@ -6571,7 +6973,9 @@ class MoonshineSTTApp:
             except Exception as e:
                 import traceback
                 traceback.print_exc()
-                first_error = first_error or f"[Whisper Error: {e}]"
+                first_error = first_error or (
+                    f"[{kind} Error: {e}]" if kind == "Cohere Transcribe 2"
+                    else f"[Whisper Error: {e}]")
 
         try:
             import srt as _srtmod
@@ -6609,7 +7013,8 @@ class MoonshineSTTApp:
 
 
 
-                        if kind in ("Qwen3-ASR", "Granite", "Granite 2B"):
+                        if kind in ("Qwen3-ASR", "Cohere Transcribe 2",
+                                    "Granite", "Granite 2B"):
                             if kind == "Granite 2B":
                                 try:
                                     _ct = str(self.config.get(
@@ -6627,6 +7032,13 @@ class MoonshineSTTApp:
                                 _ct = "transcribe"
                                 if kind == "Granite":
                                     _cs = "en"
+                                elif kind == "Cohere Transcribe 2":
+                                    try:
+                                        _cs = str(self.config.get(
+                                            "cohere_src_lang", "auto")
+                                            or "auto")
+                                    except Exception:
+                                        _cs = "auto"
                                 else:
                                     try:
                                         _cs = str(self.config.get(

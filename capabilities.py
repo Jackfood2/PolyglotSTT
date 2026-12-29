@@ -8,6 +8,7 @@ Keep the tables in sync with the engines themselves:
   * canary_engine.CANARY_SOURCE_LANGS
   * whisper_engine.WHISPER_SOURCE_LANGS / WHISPER_MODEL_CHOICES
   * qwen_engine.QWEN_LANGUAGES
+  * cohere_engine.COHERE_LANGUAGES
 """
 
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -19,13 +20,13 @@ LANGUAGE = "language"
 SRT = "srt"
 
 ENGINES: Tuple[str, ...] = (
-    "Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR", "Granite",
-    "Granite 2B",
+    "Moonshine v2", "Canary-1B", "Whisper", "Qwen3-ASR",
+    "Cohere Transcribe 2", "Granite", "Granite 2B",
 )
 
 
-_PREFERENCE = ("Whisper", "Canary-1B", "Qwen3-ASR", "Granite 2B",
-               "Moonshine v2", "Granite")
+_PREFERENCE = ("Whisper", "Canary-1B", "Qwen3-ASR", "Cohere Transcribe 2",
+               "Granite 2B", "Moonshine v2", "Granite")
 
 _ENGINE_FEATURES: Dict[str, frozenset] = {
 
@@ -36,6 +37,10 @@ _ENGINE_FEATURES: Dict[str, frozenset] = {
     "Whisper": frozenset({TRANSCRIBE, TRANSLATE, LANGUAGE, TIMESTAMPS, SRT}),
 
     "Qwen3-ASR": frozenset({TRANSCRIBE, LANGUAGE, SRT}),
+
+    # Cohere Transcribe 2: 14 languages, transcribe only, word-level
+    # timestamps (so SRT gets real cue timing instead of VAD chunk guesses).
+    "Cohere Transcribe 2": frozenset({TRANSCRIBE, LANGUAGE, TIMESTAMPS, SRT}),
 
     # Granite TurboCTC: English only (no LANGUAGE feature, so the picker stays
     # off), transcribe only, no timestamps. Great for Live, fine for SRT via
@@ -162,6 +167,12 @@ def languages(engine: Optional[str]) -> Tuple[str, ...]:
             return tuple(QWEN_LANGUAGES)
         except Exception:
             return ("auto",)
+    if kind == "Cohere Transcribe 2":
+        try:
+            from cohere_engine import COHERE_LANGUAGES
+            return tuple(COHERE_LANGUAGES)
+        except Exception:
+            return ("auto",)
     if kind == "Granite":
         try:
             from granite_engine import GRANITE_LANGUAGES
@@ -234,6 +245,9 @@ def describe_engine(engine: Optional[str]) -> str:
         return "Whisper: 99 languages, translate always targets English."
     if kind == "Qwen3-ASR":
         return "Qwen3-ASR transcribes 30 languages; no translation."
+    if kind == "Cohere Transcribe 2":
+        return ("Cohere Transcribe 2 transcribes 14 languages with word "
+                "timestamps; no translation.")
     if kind == "Granite":
         return ("Granite TurboCTC: English only, very fast, no punctuation, "
                 "no timestamps. Best for Live dictation.")
