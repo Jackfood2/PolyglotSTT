@@ -9,7 +9,8 @@ rem  Run this on the ONLINE machine where PolyglotSTT is
 rem  installed and working. It produces, next to this folder:
 rem
 rem     PolyglotSTT-update-v1.7-offline\      (the package)
-rem     PolyglotSTT-update-v1.7-offline.zip   (same, zipped)
+rem     PolyglotSTT-update-v1.7-offline.zip   (same, zipped to the
+rem                                            Desktop when possible)
 rem
 rem  The package carries the v1.7 source, a portable Python
 rem  3.11 runtime, every dependency wheel and the two Cohere
@@ -105,19 +106,22 @@ if defined NO_ARCHIVE (
     if not defined NO_PAUSE pause
     exit /b 0
 )
-echo [5/5] Writing split archives ^(990 MB per volume, to the Desktop^)...
+echo [5/5] Writing the zip ^(and split RAR volumes if WinRAR is installed^)...
 call :MAKE_ARCHIVE
 if errorlevel 1 goto ZIP_ERR
 
 echo   Staged folder: %OUTDIR%
 echo.
 echo ============================================================
-echo  Package ready on your Desktop:
-echo    %PKG_NAME%.part1.rar ...
+echo  Package ready:
+echo    %ZIP%
+if exist "%DESKTOP%\%PKG_NAME%.part1.rar" (
+    echo    %DESKTOP%\%PKG_NAME%.part1.rar ...  ^(990 MB volumes^)
+)
 echo.
-echo  Copy EVERY .partN.rar to the offline machine, open part1 in
-echo  WinRAR ^(it finds the rest automatically^), extract it, then run
-echo  apply_offline_update.bat there.
+echo  Copy the zip ^(or EVERY .partN.rar^) to the offline machine,
+echo  extract it so that payload\ sits next to
+echo  apply_offline_update.bat, then double-click that bat.
 echo ============================================================
 if not defined NO_PAUSE pause
 exit /b 0
@@ -131,7 +135,7 @@ if not exist "%RAR_EXE%" goto MAKE_ZIP
 if not exist "%DESKTOP%" mkdir "%DESKTOP%" >nul 2>&1
 del /f /q "%DESKTOP%\%PKG_NAME%.part*.rar" >nul 2>&1
 pushd "%OUTDIR%"
-"%RAR_EXE%" a -r -ep1 -m1 -v990m -y "%DESKTOP%\%PKG_NAME%.rar" payload apply_offline_update.bat > "%OUTDIR%\..\_rar.log" 2>&1
+"%RAR_EXE%" a -r -ep1 -m1 -v990m -y "%DESKTOP%\%PKG_NAME%.rar" payload apply_offline_update.bat readme.txt > "%OUTDIR%\..\_rar.log" 2>&1
 set "RAR_RC=%errorlevel%"
 popd
 if not "%RAR_RC%"=="0" goto MAKE_ARCHIVE_FAIL
@@ -139,19 +143,20 @@ if not exist "%DESKTOP%\%PKG_NAME%.part1.rar" goto MAKE_ZIP
 dir /b "%DESKTOP%\%PKG_NAME%.part*.rar" > "%OUTDIR%\..\_rar_parts.tmp" 2>nul
 for /f "usebackq tokens=*" %%P in ("%OUTDIR%\..\_rar_parts.tmp") do echo   Part:  %%P
 if exist "%OUTDIR%\..\_rar_parts.tmp" del /f /q "%OUTDIR%\..\_rar_parts.tmp" >nul 2>&1
-exit /b 0
+rem Also leave a single zip: it is easier for people without WinRAR.
+goto MAKE_ZIP
 
 :MAKE_ARCHIVE_FAIL
 echo   RAR failed - see _rar.log next to this folder.
-exit /b 1
+goto MAKE_ZIP
 
 :MAKE_ZIP
-echo   WinRAR not found - writing a single zip next to this folder.
+echo   Writing a single zip ^(one top-level folder inside^)...
 if exist "%ZIP%" del /f /q "%ZIP%"
 where tar >nul 2>&1
 if errorlevel 1 goto NO_TAR
-pushd "%OUTDIR%"
-tar -a -c -f "%ZIP%" payload apply_offline_update.bat >nul 2>&1
+pushd "%~dp0.."
+tar -a -c -f "%ZIP%" "%PKG_NAME%" >nul 2>&1
 set "ZIP_RC=%errorlevel%"
 popd
 if not "%ZIP_RC%"=="0" exit /b 1
@@ -285,6 +290,9 @@ if not exist "%OUTDIR%\payload\models\cohere-transcribe-2\cohere-transcribe-2.0-
 
 copy /y "%~dp0apply_offline_update.bat" "%OUTDIR%\apply_offline_update.bat" >nul 2>&1
 if not exist "%OUTDIR%\apply_offline_update.bat" goto STAGE_FAIL
+
+copy /y "%~dp0offline_readme.txt" "%OUTDIR%\readme.txt" >nul 2>&1
+if not exist "%OUTDIR%\readme.txt" goto STAGE_FAIL
 exit /b 0
 
 :STAGE_FAIL

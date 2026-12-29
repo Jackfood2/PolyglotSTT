@@ -18,8 +18,8 @@ Quick start
      setup.bat
      run.bat
    setup.bat creates the venv, installs dependencies, and pre-fetches the
-   Moonshine English model. Whisper and Canary models download on first use
-   into models_cache\.
+   Moonshine English model. Whisper, Canary, Qwen3-ASR and Cohere
+   Transcribe 2 models download on first use into models_cache\.
 3. Hold F2 to record; release to transcribe.
 
 Portable copy (target PC has no Python installed)
